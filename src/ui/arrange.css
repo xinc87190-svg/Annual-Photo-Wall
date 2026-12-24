@@ -1,0 +1,119 @@
+#toolbox .arrangeGroup {
+  display: flex;
+  align-items: center;
+  background: #a4542f12;
+  color: #894124;
+  border-radius: 24px;
+}
+#toolbox #arrange {
+  padding-right: 10px;
+}
+#toolbox .scopeChoice {
+  display: flex;
+  position: relative;
+  align-items: center;
+  border-left: 1px solid #a4542f42;
+  height: 20px;
+}
+#toolbox .scopeChoice::after {
+  position: absolute;
+  right: 12px;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: translateY(-2px) rotate(45deg);
+  content: '';
+  pointer-events: none;
+}
+#arrangeScope {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  width: 66px;
+  padding: 0 19px 0 6px;
+  text-align: center;
+  height: 36px;
+  border-radius: 0 24px 24px 0;
+}
+#arrangeScope:hover {
+  background-color: #a4542f11;
+}
+#toolbox #undoArrange {
+  color: var(--copper);
+  padding: 0 10px;
+  gap: 4px;
+}
+#toolbox button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+#toolbox #publishSite .btnLabel,
+#toolbox #publishSite .btnLabel span {
+  display: inline;
+}
+@media (max-width: 920px) {
+  #toolbox button {
+    padding: 0 10px;
+    gap: 5px;
+  }
+  #toolbox #undoArrange span,
+  #toolbox :is(#export, #zip, #publishSite) svg {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  #toolbox {
+    max-width: calc(100vw - 12px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #toolbox::-webkit-scrollbar {
+    display: none;
+  }
+  #toolbox > * {
+    flex: none;
+  }
+  #toolbox #publishSite .btnLabel .wideOnly {
+    display: none;
+  }
+}
+@media (max-width: 805px) {
+  #toolbox :is(#add, #arrange) svg {
+    display: none;
+  }
+  #toolbox #undoArrange {
+    padding: 0 6px;
+  }
+  #toolbox #arrange {
+    padding-right: 7px;
+  }
+  #arrangeScope {
+    width: 57px;
+    padding: 0 15px 0 4px;
+  }
+  #toolbox .scopeChoice::after {
+    right: 9px;
+  }
+}
+@media (max-width: 460px) {
+  #toolbox button,
+  #toolbox #arrange {
+    padding: 0 6px;
+  }
+}
+@media (max-width: 370px) {
+  #toolbox button,
+  #toolbox #arrange,
+  #toolbox #undoArrange {
+    padding: 0 4px;
+  }
+  #arrangeScope {
+    width: 52px;
+    padding: 0 14px 0 1px;
+  }
+  #toolbox .scopeChoice::after {
+    right: 7px;
+  }
+}

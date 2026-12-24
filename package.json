@@ -1,0 +1,44 @@
+{
+  "name": "annual-memories",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "一间可以走进去的私人影展：可离线运行的 3D 年度照片展厅与时空隧道（Three.js + Vite + 零第三方依赖 Node 服务）",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xinc87190-svg/Annual-Photo-Wall.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xinc87190-svg/Annual-Photo-Wall/issues"
+  },
+  "homepage": "https://github.com/xinc87190-svg/Annual-Photo-Wall",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "start": "node server/index.mjs",
+    "test": "node scripts/check.mjs",
+    "test:v2": "node scripts/check-v2.mjs",
+    "test:recovery": "node scripts/check-recovery.mjs",
+    "test:share": "node scripts/check-sharing.mjs",
+    "test:s3": "node scripts/check-s3.mjs",
+    "check:model": "node scripts/check-model.mjs"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "qrcode-generator": "1.4.4",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.6",
+    "@types/three": "0.180.0",
+    "playwright-core": "1.55.1",
+    "typescript": "5.9.3",
+    "vite": "6.4.1",
+    "vite-plugin-singlefile": "2.3.0"
+  }
+}
