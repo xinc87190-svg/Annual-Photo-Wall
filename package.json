@@ -2,7 +2,7 @@
   "name": "annual-memories",
   "private": true,
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "一间可以走进去的私人影展：可离线运行的 3D 年度照片展厅与时空隧道（Three.js + Vite + 零第三方依赖 Node 服务）",
   "license": "MIT",
   "engines": {

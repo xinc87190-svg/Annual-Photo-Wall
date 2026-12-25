@@ -34,7 +34,7 @@
 ### 方式 A：直接用（零安装）
 
 - **最省事**：在 [Releases 页面](https://github.com/xinc87190-svg/Annual-Photo-Wall/releases/latest) 下载 `index.html`（单文件成品），双击即可。
-- **下载完整压缩包**：下载 `annual-memories-v1.0.0.zip` 并解压 → 进入 `gallery` 文件夹 → 双击 **`dist/index.html`**。
+- **下载完整压缩包**：下载以 `annual-memories-v` 开头的 `.zip` 源码压缩包并解压 → 进入 `gallery` 文件夹 → 双击 **`dist/index.html`**。
 - **git clone 的源码仓库**：Git 仓库不上传构建产物 `dist/`，先执行 `npm ci && npm run build` 生成 `dist/index.html` 后再双击（或直接 `npm start` 启动完整服务）。
 
 这是一个内嵌全部资源的单文件网页（8.6 MB），包含 3D 展厅、光照图、操作界面和演示内容。不需要服务器、不需要联网。
