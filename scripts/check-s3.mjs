@@ -89,12 +89,22 @@ try {
     prefix: 'annual-memories/',
   })
   const gallery = createGallery(store)
-  assert.deepEqual(await gallery.snapshot(), { version: '', photos: null })
+  assert.deepEqual(await gallery.snapshot(), { version: '', photos: null, audio: null })
 
   const jpeg = new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])
   const { file } = await gallery.saveImage(jpeg)
   assert.match(file, /^[a-f0-9]{64}\.jpg$/)
   assert.ok(objects.has('images/' + file), '图片未写入对象存储')
+
+  const wav = new Uint8Array(64)
+  wav.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45], 0)
+  const saved = await gallery.saveAudio(wav)
+  assert.match(saved.file, /^[a-f0-9]{64}\.wav$/)
+  assert.equal(saved.type, 'audio/wav')
+  assert.ok(objects.has('audio/' + saved.file), '音频未写入对象存储')
+  await assert.rejects(() => gallery.saveAudio(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])), {
+    status: 400,
+  })
 
   const record = {
     month: 6,
@@ -106,17 +116,31 @@ try {
     placement: { x: 0.1, y: 0, rotation: 0, width: 0.6 },
     file,
   }
-  const published = await gallery.publish({ version: '', photos: [record] })
+  const audio = { file: saved.file, name: '夜曲', type: 'audio/wav' }
+  const published = await gallery.publish({ version: '', photos: [record], audio })
   assert.match(published.version, /^[a-f0-9]{24}$/)
   const snapshot = await gallery.snapshot()
   assert.equal(snapshot.version, published.version)
   assert.equal(snapshot.photos.length, 1)
   assert.equal(snapshot.photos[0].id, 'print:0')
+  assert.deepEqual(snapshot.audio, audio)
   assert.deepEqual(await gallery.image(file), jpeg)
   assert.equal(await gallery.image('f'.repeat(64) + '.jpg'), null)
+  const audioResult = await gallery.audioFile(saved.file)
+  assert.deepEqual(new Uint8Array(audioResult.bytes), wav)
+  assert.equal(audioResult.type, 'audio/wav')
+  assert.equal(await gallery.audioFile('e'.repeat(64) + '.wav'), null)
 
   await assert.rejects(() => gallery.publish({ version: '', photos: [] }), { status: 409 })
-  await gallery.publish({ version: published.version, photos: [] })
+  // 移除音乐：旧音频从对象存储清理，照片保留。
+  const removed = await gallery.publish({ version: published.version, photos: [record], audio: null })
+  assert.equal((await gallery.snapshot()).audio, null)
+  assert.equal(await gallery.audioFile(saved.file), null)
+  await new Promise((done) => setTimeout(done, 80))
+  assert.equal(objects.has('audio/' + saved.file), false, '下线音频未从对象存储删除')
+  assert.ok(objects.has('images/' + file))
+  // 删除照片：图片与清单更新。
+  await gallery.publish({ version: removed.version, photos: [], audio: null })
   assert.equal(await gallery.image(file), null)
   await new Promise((done) => setTimeout(done, 80))
   assert.equal(objects.has('images/' + file), false, '下线照片未从对象存储删除')
@@ -127,7 +151,7 @@ try {
   const putManifest = seen.find((item) => item.method === 'PUT' && item.path.endsWith('/manifest.json'))
   assert.equal(putManifest.contentType, 'application/json')
   assert.deepEqual(problems, [])
-  console.log('S3 兼容存储的路径风格请求、读写、发布、版本冲突与下线清理通过')
+  console.log('S3 兼容存储的路径风格请求、图片与音频读写、发布、版本冲突与下线清理通过')
 } finally {
   fake.close()
 }

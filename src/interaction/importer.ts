@@ -21,6 +21,7 @@ interface Options {
   activeMonth: () => number
   visit: (month: number) => void
   stop: () => void
+  refreshMusic?: () => void
 }
 
 export function bindImport({
@@ -35,6 +36,7 @@ export function bindImport({
   activeMonth,
   visit,
   stop,
+  refreshMusic,
 }: Options) {
   const all = () => walls.flatMap((w) => w.frames)
   const bulk = el<HTMLInputElement>('bulkFiles')
@@ -110,6 +112,10 @@ export function bindImport({
         target?.panel.month,
       )
       invalid = batch.failed
+      if (batch.audio) {
+        await album.saveAudio(batch.audio.blob, batch.audio.name, batch.audio.type)
+        refreshMusic?.()
+      }
       for (const [index, { data, file }] of batch.items.entries()) {
         try {
           if (batch.items.length > 4 && index % 6 === 0)
@@ -194,7 +200,7 @@ export function bindImport({
       editor.enabled &&
       !busy &&
       !el<HTMLDialogElement>('guide').open &&
-      !document.querySelector('#shareDialog[open]') &&
+      !document.querySelector('#shareDialog[open], #audioDialog[open]') &&
       !el<HTMLDialogElement>('viewer').open,
     stop,
     (files, target) => {

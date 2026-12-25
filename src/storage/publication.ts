@@ -4,7 +4,7 @@ import { decode, two, type Entry } from '../data/photos'
 import { parseRecord, readBatch } from '../data/import'
 import type { PhotoFrame } from '../scene/photoFrame'
 import { el } from '../ui/overlay'
-import type { Album } from './db'
+import type { Album, AudioTrack } from './db'
 
 const mode = document.documentElement.dataset.gallery
 export const visitor = mode === 'view'
@@ -28,7 +28,12 @@ function readStored(key: string) {
     return ''
   }
 }
-type OfflinePack = { version: string; photos: Entry[] | null; images: Record<string, string> }
+type OfflinePack = {
+  version: string
+  photos: Entry[] | null
+  images: Record<string, string>
+  audio?: { name: string; type: string; data: string } | null
+}
 let offlinePack: OfflinePack | undefined
 // 「导出离线展厅」生成的单文件里，清单和照片都以 JSON 形式内嵌在这个标签中。
 function readOfflinePack() {
@@ -50,11 +55,11 @@ function readOfflinePack() {
   }
   return offlinePack
 }
-function packBlob(data: string) {
+function packBlob(data: string, type = 'image/jpeg') {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  return new Blob([bytes], { type: 'image/jpeg' })
+  return new Blob([bytes], { type })
 }
 function blobData(blob: Blob) {
   return new Promise<string>((resolve, reject) => {
@@ -97,8 +102,13 @@ function addressCandidates(): Candidate[] {
 }
 // 在线模式直连当前站点；离线版优先用构建时的 GALLERY_SITE，其次是上次填写的服务器地址。
 const configuredSite = mode ? location.origin : normalizeSite(__GALLERY_SITE__ || '') || readStored(SITE_KEY)
-type Display = { photos: Entry[] | null; version: string; publishedAt?: string }
-type Draft = { photos: Entry[]; images: Map<string, Blob> }
+type Display = {
+  photos: Entry[] | null
+  version: string
+  publishedAt?: string
+  audio?: { file: string; name: string; type: string } | null
+}
+type Draft = { photos: Entry[]; images: Map<string, Blob>; audio?: AudioTrack | null }
 const status = (message: string) => {
   el('publishStatus').textContent = message
 }
@@ -226,6 +236,28 @@ export class Exhibition {
   }
   private offline = false
   private incomplete = false
+  private remoteAudio?: { file: string; name: string; type: string } | null
+  private offlineAudioUrl?: string
+
+  // 当前展厅的背景音乐来源：离线导出的内嵌音频、已发布网站的音乐，或本机草稿里的音频。
+  async music(): Promise<{ src: string; name: string } | undefined> {
+    const pack = readOfflinePack()
+    if (pack?.audio) {
+      if (!this.offlineAudioUrl)
+        this.offlineAudioUrl = URL.createObjectURL(
+          packBlob(pack.audio.data, pack.audio.type || 'audio/mpeg'),
+        )
+      return { src: this.offlineAudioUrl, name: pack.audio.name || '背景音乐' }
+    }
+    if (visitor) {
+      const audio = this.remoteAudio
+      if (!audio) return undefined
+      return { src: '/api/audio/' + encodeURIComponent(audio.file), name: audio.name }
+    }
+    const track = await this.album.audio()
+    if (!track) return undefined
+    return { src: URL.createObjectURL(track.blob), name: track.name }
+  }
 
   async load(defaults: Entry[]) {
     this.initial = defaults.map((p) => ({ ...p }))
@@ -249,6 +281,7 @@ export class Exhibition {
     }
 
     if (visitor) {
+      this.remoteAudio = live.audio ?? null
       const list = live.photos ?? defaults
       void parallel(
         list.filter((p) => !p.demo),
@@ -290,11 +323,23 @@ export class Exhibition {
         this.incomplete = true
       }
     })
+    let publishedAudio: AudioTrack | null = null
+    if (live.audio) {
+      try {
+        const r = await fetch('/api/audio/' + encodeURIComponent(live.audio.file), {
+          signal: AbortSignal.timeout(20000),
+        })
+        if (r.ok)
+          publishedAudio = { blob: await r.blob(), name: live.audio.name, type: live.audio.type }
+      } catch {
+        /* 音乐缺失不影响照片加载 */
+      }
+    }
     this.previews.clear()
     // Show every available photo even if one download or the local cache transaction fails.
     if (this.album.persistent && !this.incomplete) {
       try {
-        await this.album.replace(defaults, photos, images, live.version, true)
+        await this.album.replace(defaults, photos, images, live.version, true, publishedAudio)
         return photos
       } catch {
         // Keep the server copy in memory. Do not erase a draft on a failed write.
@@ -601,11 +646,11 @@ export class Exhibition {
       file.value = ''
       lock(true)
       try {
-        const { items, failed } = await readBatch([zip], new Map(this.defaults().map((d) => [d.id, d])))
+        const { items, failed, audio } = await readBatch([zip], new Map(this.defaults().map((d) => [d.id, d])))
         if (failed || !items.length) throw Error()
         const images = new Map<string, Blob>()
         for (const item of items) if (item.file) images.set(item.data.id, item.file)
-        await offer({ photos: items.map((i) => i.data), images })
+        await offer({ photos: items.map((i) => i.data), images, audio: audio ?? null })
       } catch {
         status('备份不完整，请重新打包上传。')
       } finally {
@@ -637,7 +682,18 @@ export class Exhibition {
             }
             photos.push(entry)
           }
-          void offer({ photos, images })
+          let audio: AudioTrack | null = null
+          const rawAudio: unknown = incoming.audio
+          if (rawAudio && typeof rawAudio === 'object') {
+            const candidate = rawAudio as { blob?: unknown; name?: unknown; type?: unknown }
+            if (!(candidate.blob instanceof Blob)) return
+            audio = {
+              blob: candidate.blob,
+              name: typeof candidate.name === 'string' && candidate.name ? candidate.name.slice(0, 80) : '未命名音乐',
+              type: typeof candidate.type === 'string' ? candidate.type : '',
+            }
+          }
+          void offer({ photos, images, audio })
         })
         from.postMessage('gallery:ready', '*')
       })
@@ -664,7 +720,8 @@ export class Exhibition {
               p.local = true
               p.file = two(p.month) + '-' + crypto.randomUUID() + '.jpg'
             }
-          destination.postMessage({ photos, images }, site)
+          const audio = (await this.album.audio()) ?? null
+          destination.postMessage({ photos, images, audio }, site)
           status('已传送。请在管理页核对后发布。')
         } catch {
           status('传送失败，请改用打包备份。')
@@ -696,7 +753,14 @@ export class Exhibition {
       lock(true)
       try {
         if (transfer) {
-          await this.album.replace(this.defaults(), transfer.photos, transfer.images, expected)
+          await this.album.replace(
+            this.defaults(),
+            transfer.photos,
+            transfer.images,
+            expected,
+            false,
+            transfer.audio ?? null,
+          )
           localStorage.removeItem('annual-memories.hide-examples')
           location.replace('/edit')
           return
@@ -724,7 +788,21 @@ export class Exhibition {
             placement,
           }),
         )
-        const result = await send<Display>('/api/gallery', JSON.stringify({ version: expected, photos }))
+        const track = await this.album.audio()
+        let audio: { file: string; name: string; type: string } | null = null
+        if (track) {
+          status('正在上传音乐…')
+          const uploaded = await send<{ file: string; type: string }>('/api/audio', track.blob)
+          audio = {
+            file: uploaded.file,
+            name: track.name || '背景音乐',
+            type: uploaded.type || track.type,
+          }
+        }
+        const result = await send<Display>(
+          '/api/gallery',
+          JSON.stringify({ version: expected, photos, audio }),
+        )
         this.base = result.version
         await this.album.markVersion(result.version).catch(() => {})
         el('shareTitle').textContent = '展厅已发布'
@@ -745,11 +823,12 @@ export class Exhibition {
   private initial: Entry[] = []
 }
 
-// 把当前展厅连同照片与故事打包成单个离线 HTML：不依赖服务器、域名或网络，发给朋友双击即可参观。
+// 把当前展厅连同照片、故事与背景音乐打包成单个离线 HTML：不依赖服务器、域名或网络，发给朋友双击即可参观。
 export async function buildOfflineGallery(
   frames: PhotoFrame[],
   original: (d: Entry) => Promise<Blob> | Blob,
   progress?: (done: number, total: number) => void,
+  audio?: AudioTrack | null,
 ) {
   const bundle = [...document.querySelectorAll('script[type="module"]')].find(
     (node) => !node.getAttribute('src') && (node.textContent || '').length > 50000,
@@ -783,7 +862,14 @@ export async function buildOfflineGallery(
     images[entry.file] = await blobData(blob)
     progress?.(++done, real.length)
   })
-  const safe = JSON.stringify({ version: 'offline', photos: manifest, images })
+  const safe = JSON.stringify({
+    version: 'offline',
+    photos: manifest,
+    images,
+    audio: audio
+      ? { name: audio.name || '背景音乐', type: audio.type || 'audio/mpeg', data: await blobData(audio.blob) }
+      : null,
+  })
     .replaceAll('<', '\\u003c')
     .replaceAll('>', '\\u003e')
     .replaceAll('&', '\\u0026')

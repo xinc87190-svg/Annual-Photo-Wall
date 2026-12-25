@@ -11,6 +11,7 @@ import { collectAddresses } from './addresses.mjs'
 const COOKIE = 'gallery_admin'
 const SESSION_SECONDS = 30 * 24 * 60 * 60
 const MAX_BODY = 8 * 1024 * 1024
+const MAX_AUDIO = 30 * 1024 * 1024
 const baseHeaders = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
@@ -315,6 +316,44 @@ export function createGalleryServer({
     const body = await readBody(req, MAX_BODY)
     return json(res, await gallery.saveImage(new Uint8Array(body)))
   }
+  async function uploadAudio(req, res) {
+    const body = await readBody(req, MAX_AUDIO)
+    return json(res, await gallery.saveAudio(new Uint8Array(body)))
+  }
+  async function sendAudio(req, res, name) {
+    const result = await gallery.audioFile(name)
+    if (!result) return plain(res, 404, '找不到此内容')
+    const bytes = Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength)
+    const headers = { ...baseHeaders, 'content-type': result.type, 'accept-ranges': 'bytes' }
+    const range = req.headers.range
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(String(range).trim())
+      if (match && (match[1] !== '' || match[2] !== '')) {
+        let start = match[1] === '' ? NaN : Number(match[1])
+        let end = match[2] === '' ? NaN : Number(match[2])
+        if (Number.isNaN(start)) {
+          // 后缀范围：最后 N 字节
+          start = Math.max(0, bytes.length - end)
+          end = bytes.length - 1
+        } else {
+          if (Number.isNaN(end)) end = bytes.length - 1
+          end = Math.min(end, bytes.length - 1)
+        }
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < bytes.length) {
+          res.writeHead(206, {
+            ...headers,
+            'content-range': 'bytes ' + start + '-' + end + '/' + bytes.length,
+            'content-length': end - start + 1,
+          })
+          return res.end(bytes.subarray(start, end + 1))
+        }
+        res.writeHead(416, { ...headers, 'content-range': 'bytes */' + bytes.length })
+        return res.end()
+      }
+    }
+    res.writeHead(200, { ...headers, 'content-length': bytes.length })
+    return res.end(bytes)
+  }
   async function publishManifest(req, res) {
     const body = await readBody(req, MAX_BODY)
     let parsed = null
@@ -360,6 +399,7 @@ export function createGalleryServer({
         })
         return res.end(bytes)
       }
+      if (path.startsWith('/api/audio/')) return sendAudio(req, res, path.slice('/api/audio/'.length))
       return plain(res, 404, '找不到此内容')
     }
 
@@ -373,6 +413,7 @@ export function createGalleryServer({
       return plain(res, 403, '仅展厅主人可以发布。')
     if (method !== 'PUT') return plain(res, 405, '方法不支持')
     if (path === '/api/image') return uploadImage(req, res)
+    if (path === '/api/audio') return uploadAudio(req, res)
     if (path === '/api/gallery') return publishManifest(req, res)
     return plain(res, 404, '找不到此内容')
   }

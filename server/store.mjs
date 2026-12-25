@@ -8,10 +8,13 @@ export class HttpError extends Error {
 }
 
 const imageName = /^[a-f0-9]{64}\.jpg$/
+const audioName = /^[a-f0-9]{64}\.(mp3|m4a|wav|ogg|flac|aac|webm)$/
+const audioTypes = ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/flac', 'audio/aac', 'audio/webm']
 const shapes = ['natural', 'square', 'portrait', 'landscape', 'round', 'arch', 'heart', 'custom']
 const styles = ['white', 'instant', 'wood']
 const manifestKey = 'manifest.json'
 const imageKey = (name) => 'images/' + name
+const audioKey = (name) => 'audio/' + name
 
 export function validPhoto(p) {
   if (!p || !Number.isInteger(p.month) || p.month < 1 || p.month > 12) return false
@@ -26,6 +29,14 @@ export function validPhoto(p) {
   if (p.demo !== undefined)
     return Number.isInteger(p.demo) && p.demo > 0 && p.demo <= 12 && p.file === ''
   return typeof p.file === 'string' && imageName.test(p.file)
+}
+
+export function validAudio(a) {
+  if (a === undefined || a === null) return true
+  if (typeof a !== 'object') return false
+  if (typeof a.file !== 'string' || !audioName.test(a.file)) return false
+  if (typeof a.type !== 'string' || !audioTypes.includes(a.type)) return false
+  return typeof a.name === 'string' && a.name.trim().length > 0 && a.name.length <= 120
 }
 
 // 不对外暴露本机 ID、原始文件名、EXIF 字段或内部存储标记。
@@ -56,6 +67,31 @@ function cleanPhoto(p, i) {
   }
 }
 
+function cleanAudio(a) {
+  if (!a) return null
+  return { file: a.file, name: a.name.trim().slice(0, 80), type: a.type }
+}
+
+// 根据文件头识别常见音频格式，不信任上传时的扩展名或 Content-Type。
+export function sniffAudio(bytes) {
+  if (!bytes || bytes.length < 12) return null
+  const ascii = (start, length) => Buffer.from(bytes.subarray(start, start + length)).toString('latin1')
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WAVE') return { ext: 'wav', type: 'audio/wav' }
+  if (ascii(0, 4) === 'OggS') return { ext: 'ogg', type: 'audio/ogg' }
+  if (ascii(0, 4) === 'fLaC') return { ext: 'flac', type: 'audio/flac' }
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3)
+    return { ext: 'webm', type: 'audio/webm' }
+  if (ascii(4, 4) === 'ftyp') {
+    const brand = ascii(8, 4)
+    if (['M4A ', 'M4B ', 'mp42', 'mp41', 'isom', 'iso2', 'dash'].includes(brand))
+      return { ext: 'm4a', type: 'audio/mp4' }
+  }
+  if (ascii(0, 3) === 'ID3') return { ext: 'mp3', type: 'audio/mpeg' }
+  if (bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0) return { ext: 'aac', type: 'audio/aac' }
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return { ext: 'mp3', type: 'audio/mpeg' }
+  return null
+}
+
 export function createGallery(raw) {
   // 同一进程内的写入排队执行，保证「检查版本 → 写入清单」原子完成。
   let queue = Promise.resolve()
@@ -66,18 +102,19 @@ export function createGallery(raw) {
   }
   async function read() {
     const bytes = await raw.get(manifestKey)
-    if (!bytes) return { version: '', photos: null }
+    if (!bytes) return { version: '', photos: null, audio: null }
     const data = JSON.parse(new TextDecoder().decode(bytes))
     return {
       version: typeof data.version === 'string' ? data.version : '',
       photos: Array.isArray(data.photos) ? data.photos : null,
+      audio: data.audio && typeof data.audio === 'object' ? data.audio : null,
       publishedAt: typeof data.publishedAt === 'string' ? data.publishedAt : undefined,
     }
   }
   return {
     async snapshot() {
-      const { version, photos, publishedAt } = await read()
-      return publishedAt ? { version, photos, publishedAt } : { version, photos }
+      const { version, photos, audio, publishedAt } = await read()
+      return publishedAt ? { version, photos, audio, publishedAt } : { version, photos, audio }
     },
     async image(name) {
       if (!imageName.test(name)) return null
@@ -94,25 +131,46 @@ export function createGallery(raw) {
       await raw.put(imageKey(file), bytes, 'image/jpeg')
       return { file }
     },
+    async audioFile(name) {
+      if (!audioName.test(name)) return null
+      const { audio } = await read()
+      if (!audio || audio.file !== name) return null
+      const bytes = await raw.get(audioKey(name))
+      if (!bytes) return null
+      return { bytes, type: audio.type }
+    },
+    async saveAudio(bytes) {
+      if (bytes.length > 30 * 1024 * 1024) throw new HttpError(413, '音频文件过大')
+      const kind = sniffAudio(bytes)
+      if (!kind) throw new HttpError(400, '音频格式有误，请使用 MP3、WAV、M4A、OGG、FLAC 等常见格式')
+      const file = createHash('sha256').update(bytes).digest('hex') + '.' + kind.ext
+      await raw.put(audioKey(file), bytes, kind.type)
+      return { file, type: kind.type }
+    },
     publish(body) {
       return exclusive(async () => {
-        if (!Array.isArray(body?.photos) || !body.photos.every(validPhoto))
+        if (!Array.isArray(body?.photos) || !body.photos.every(validPhoto) || !validAudio(body?.audio))
           throw new HttpError(400, '照片清单不完整')
         const before = await read()
         if (body.version !== before.version)
           throw new HttpError(409, '其他窗口已更新展厅，请确认最新版本后重试。')
         const photos = body.photos.map(cleanPhoto)
+        const audio = cleanAudio(body.audio)
         const names = new Set(photos.map((p) => p.file).filter(Boolean))
         const previous = new Set((before.photos || []).map((p) => p.file).filter(Boolean))
+        const previousAudio = before.audio?.file
         const payload = {
           version: randomBytes(12).toString('hex'),
           photos,
+          audio,
           publishedAt: new Date().toISOString(),
         }
-        // 新图先到，清单后换；旧展厅在提交前始终保持完整。
+        // 新图与音乐先到，清单后换；旧展厅在提交前始终保持完整。
         await raw.put(manifestKey, new TextEncoder().encode(JSON.stringify(payload)), 'application/json')
         const retired = [...previous].filter((name) => !names.has(name))
         if (retired.length) raw.deleteMany(retired.map(imageKey)).catch(() => {})
+        if (previousAudio && previousAudio !== audio?.file)
+          raw.delete(audioKey(previousAudio)).catch(() => {})
         return { version: payload.version, publishedAt: payload.publishedAt }
       })
     },

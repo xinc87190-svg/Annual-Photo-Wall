@@ -154,6 +154,8 @@ export async function readBatch(files: File[], existing: Map<string, Entry>, tar
     configs: string[] = []
   const items: ImportItem[] = []
   let failed = 0
+  let audioFile: File | undefined
+  let audioMeta: { name?: string; type?: string } | undefined
   function queue(file: File) {
     const list = pictures.get(file.name) ?? []
     list.push(file)
@@ -167,7 +169,11 @@ export async function readBatch(files: File[], existing: Map<string, Entry>, tar
         let bytes = 0
         const content = unzipSync(new Uint8Array(await file.arrayBuffer()), {
           filter: (f) => {
-            if (!/^(?:gallery\.json|(?:photos\/)?[^/\\]+\.(jpe?g|png|webp|avif|bmp|gif))$/i.test(f.name))
+            if (
+              !/^(?:gallery\.json|audio\/track\.[a-z0-9]{2,5}|(?:photos\/)?[^/\\]+\.(jpe?g|png|webp|avif|bmp|gif))$/i.test(
+                f.name,
+              )
+            )
               return false
             bytes += f.originalSize
             if (bytes > 512 * 1024 * 1024) throw Error('照片包过大')
@@ -177,6 +183,10 @@ export async function readBatch(files: File[], existing: Map<string, Entry>, tar
         if (!Object.keys(content).length) failed++
         for (const [path, raw] of Object.entries(content)) {
           if (path === 'gallery.json') configs.push(strFromU8(raw))
+          else if (/^audio\//i.test(path))
+            audioFile = new File([new Uint8Array(raw)], path.split('/').pop()!, {
+              lastModified: file.lastModified,
+            })
           else
             queue(
               new File([new Uint8Array(raw)], path.split('/').pop()!, {
@@ -195,6 +205,13 @@ export async function readBatch(files: File[], existing: Map<string, Entry>, tar
       const json: unknown = JSON.parse(config)
       if (!json || typeof json !== 'object' || !('photos' in json) || !Array.isArray(json.photos))
         throw Error()
+      if ('audio' in json && json.audio && typeof json.audio === 'object') {
+        const info = json.audio as { name?: unknown; type?: unknown }
+        audioMeta = {
+          name: typeof info.name === 'string' ? info.name.slice(0, 80) : undefined,
+          type: typeof info.type === 'string' ? info.type : undefined,
+        }
+      }
       for (const row of json.photos) {
         const record = parseRecord(row)
         if (!record || seen.has(record.id)) continue
@@ -218,5 +235,13 @@ export async function readBatch(files: File[], existing: Map<string, Entry>, tar
   }
   for (const group of pictures.values())
     for (const file of group) items.push({ data: await metadata(file, target), file })
-  return { items, failed }
+  let audio: { blob: Blob; name: string; type: string } | undefined
+  if (audioFile) {
+    audio = {
+      blob: audioFile,
+      name: (audioMeta?.name || '未命名音乐').slice(0, 80),
+      type: audioMeta?.type || audioFile.type || '',
+    }
+  }
+  return { items, failed, audio }
 }

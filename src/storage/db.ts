@@ -2,6 +2,20 @@ import { strToU8, zipSync } from 'fflate'
 import type { Entry } from '../data/photos'
 import type { PhotoFrame } from '../scene/photoFrame'
 
+export interface AudioTrack {
+  blob: Blob
+  name: string
+  type: string
+}
+function audioExt(type: string) {
+  if (/wav|wave/i.test(type)) return 'wav'
+  if (/ogg/i.test(type)) return 'ogg'
+  if (/flac/i.test(type)) return 'flac'
+  if (/m4a|mp4|aac/i.test(type) && !/mpeg/i.test(type)) return /aac/i.test(type) ? 'aac' : 'm4a'
+  if (/webm/i.test(type)) return 'webm'
+  return 'mp3'
+}
+
 function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
@@ -37,6 +51,7 @@ export class Album {
   }
   private db?: IDBDatabase
   private files = new Map<string, Blob>()
+  private memoryAudio?: AudioTrack
   constructor(private warn: (text: string) => void) {}
   async load(defaults: Entry[]): Promise<Entry[]> {
     try {
@@ -91,6 +106,7 @@ export class Album {
     images: Map<string, Blob>,
     version: string,
     initialize = false,
+    audio?: AudioTrack | null,
   ) {
     if (!this.db) throw Error('浏览器存储不可用')
     const tx = this.db.transaction(['photos', 'files'], 'readwrite')
@@ -113,11 +129,64 @@ export class Album {
       const blob = images.get(p.id)
       if (blob) files.put(blob, p.id)
     }
+    if (audio) {
+      files.put(audio.blob, 'audio:track')
+      files.put({ name: audio.name, type: audio.type }, 'audio:meta')
+    }
     files.put(version, 'draft:version')
     await bounded(done(tx), 12000)
     this.version = version
     this.stored = true
     this.files.clear()
+    this.memoryAudio = audio ?? undefined
+  }
+  async audio(): Promise<AudioTrack | undefined> {
+    if (!this.db) return this.memoryAudio
+    try {
+      const tx = this.db.transaction('files')
+      const store = tx.objectStore('files')
+      const [blob, meta] = await bounded(
+        Promise.all([read(store.get('audio:track')), read(store.get('audio:meta'))]),
+      )
+      if (blob instanceof Blob && meta && typeof meta === 'object') {
+        const info = meta as { name?: unknown; type?: unknown }
+        if (typeof info.name === 'string')
+          return {
+            blob,
+            name: info.name,
+            type: typeof info.type === 'string' && info.type ? info.type : blob.type,
+          }
+      }
+    } catch {
+      /* 本机存储不可用时退回内存副本 */
+    }
+    return this.memoryAudio
+  }
+  async saveAudio(blob: Blob, name: string, type: string) {
+    this.memoryAudio = { blob, name, type }
+    if (!this.db) return
+    try {
+      const tx = this.db.transaction('files', 'readwrite')
+      const store = tx.objectStore('files')
+      store.put(blob, 'audio:track')
+      store.put({ name, type }, 'audio:meta')
+      await bounded(done(tx))
+    } catch {
+      this.warn('音乐暂时只保留在当前页面，请检查浏览器存储空间')
+    }
+  }
+  async removeAudio() {
+    this.memoryAudio = undefined
+    if (!this.db) return
+    try {
+      const tx = this.db.transaction('files', 'readwrite')
+      const store = tx.objectStore('files')
+      store.delete('audio:track')
+      store.delete('audio:meta')
+      await bounded(done(tx))
+    } catch {
+      /* 忽略：内存副本已清除 */
+    }
   }
   async file(id: string): Promise<Blob> {
     const blob =
@@ -173,13 +242,27 @@ export class Album {
       placement: pose,
       path: data.file ? 'photos/' + data.file : null,
     }))
-    const json = strToU8(JSON.stringify({ version: 1, photos: records }, null, 2))
+    const track = await this.audio()
+    const ext = track ? audioExt(track.type) : ''
+    const json = strToU8(
+      JSON.stringify(
+        {
+          version: 1,
+          photos: records,
+          audio: track ? { name: track.name, type: track.type, path: 'audio/track.' + ext } : null,
+        },
+        null,
+        2,
+      ),
+    )
     const content: Record<string, Uint8Array> = { 'gallery.json': json }
-    if (zip)
+    if (zip) {
       for (const p of records)
         if (p.local && p.path) {
           content[p.path] = new Uint8Array(await (await this.file(p.id)).arrayBuffer())
         }
+      if (track) content['audio/track.' + ext] = new Uint8Array(await track.blob.arrayBuffer())
+    }
     const bytes = zip ? zipSync(content, { level: 0 }) : json
     const url = URL.createObjectURL(
       new Blob([new Uint8Array(bytes)], { type: zip ? 'application/zip' : 'application/json' }),

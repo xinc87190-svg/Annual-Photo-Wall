@@ -26,6 +26,7 @@ from mathutils import Vector
 
 # 主要尺寸。请保留足够的墙面长度以容纳六个展板。
 LENGTH, WIDTH, HEIGHT = 16.0, 8.0, 3.2
+BACK, DOOR_W, DOOR_H = 4.0, 2.8, 2.62
 PANEL_W, PANEL_H, PANEL_T = 2.4, 2.2, 0.06
 PANEL_BOTTOM, GAP, AISLE = 0.6, 0.2, 3.0
 SEED, RES, PAD = 3627, 2048, 5
@@ -126,6 +127,20 @@ def surfaces(folder):
     surface("amber", "ffdaa1", .39, emit=3.2)
     surface("window", "fff2dc", .52, emit=1.9)
     surface("seat", "b17047", .64)
+    surface("horn", "dfb166", .26, .62)
+    surface("vinyl", "1c1a1b", .3)
+    surface("label", "ead9b6", .62)
+    surface("rug", "8f4c3a", .96)
+    surface("felt", "35523f", .95)
+    surface("celadon", "94ab9c", .27, .04)
+    surface("trim", "c7a05c", .62, .12)
+    surface("clockface", "f2e8d2", .58)
+    surface("branch", "6a4a33", .82)
+    surface("foliage", "7f9270", .86)
+    surface("foliage2", "9cae86", .86)
+    # 号角内壁、叶片背面与薄壁瓷器需要双面可见。
+    for name in ("horn", "felt", "celadon", "foliage", "foliage2"):
+        bpy.data.materials[name].use_backface_culling = False
     surface("hidden", "ffffff")
 
 
@@ -232,24 +247,42 @@ def tube(name, mat, start, end, r1, r2=None, sides=16, caps=True):
 def architecture():
     assert LENGTH >= 6 * PANEL_W + 5 * GAP, "展板总宽超过长墙"
     assert HEIGHT > PANEL_BOTTOM + PANEL_H, "天花板过低"
-    box("oak_floor", "oak", (0, 0, -.04), (LENGTH, WIDTH, .08), only=3, density=1.34)
-    box("ceiling", "plaster", (0, 0, HEIGHT + .04), (LENGTH, WIDTH, .08), only=-3, density=.65)
+    total, mid = LENGTH + BACK, -BACK / 2
+    box("oak_floor", "oak", (mid, 0, -.04), (total, WIDTH, .08), only=3, density=1.34)
+    box("ceiling", "plaster", (mid, 0, HEIGHT + .04), (total, WIDTH, .08), only=-3, density=.65)
     for s in (-1, 1):
-        wall = (0, s * (SIDE + .05), HEIGHT / 2)
-        box("walls", "plaster", wall, (LENGTH, .1, HEIGHT), only=-2 * s)
-        collider("wall_" + ("left" if s == 1 else "right"), wall, (LENGTH, .1, HEIGHT))
-        box("skirting", "walnut", (0, s * (SIDE - .018), .077), (LENGTH, .036, .154), density=.56)
-        box("inlay", "brass", (0, s * (SIDE - .039), .137), (LENGTH, .008, .009), density=.36)
-        box("coving", "porcelain", (0, s * (SIDE - .06), HEIGHT - .08), (LENGTH, .12, .16), density=.4)
-        box("cove_glow", "amber", (0, s * (SIDE - .076), HEIGHT - .167), (LENGTH, .027, .014), density=.22)
-        collider("end_" + ("window" if s == 1 else "entry"),
-                 (s * (END + .05), 0, HEIGHT / 2), (.1, WIDTH, HEIGHT))
+        wall = (mid, s * (SIDE + .05), HEIGHT / 2)
+        box("walls", "plaster", wall, (total, .1, HEIGHT), only=-2 * s)
+        collider("wall_" + ("left" if s == 1 else "right"), wall, (total, .1, HEIGHT))
+        box("skirting", "walnut", (mid, s * (SIDE - .018), .077), (total, .036, .154), density=.56)
+        box("inlay", "brass", (mid, s * (SIDE - .039), .137), (total, .008, .009), density=.36)
+        box("coving", "porcelain", (mid, s * (SIDE - .06), HEIGHT - .08), (total, .12, .16), density=.4)
+        box("cove_glow", "amber", (mid, s * (SIDE - .076), HEIGHT - .167), (total, .027, .014), density=.22)
+    collider("end_window", (END + .05, 0, HEIGHT / 2), (.1, WIDTH, HEIGHT))
 
-    box("walls", "plaster", (-END - .05, 0, HEIGHT / 2), (.1, WIDTH, HEIGHT), only=1)
-    box("skirting", "walnut", (-END + .016, 0, .077), (.032, WIDTH, .154), density=.44)
+    # 入口隔墙：中间留出门洞，通往入口后方拓展出的音乐角。
+    side_w, side_y = SIDE - DOOR_W / 2, (SIDE + DOOR_W / 2) / 2
+    for s in (-1, 1):
+        suffix = "left" if s == 1 else "right"
+        box("walls", "plaster", (-END, s * side_y, HEIGHT / 2), (.1, side_w, HEIGHT))
+        collider("end_entry_" + suffix, (-END, s * side_y, HEIGHT / 2), (.1, side_w, HEIGHT))
+        box("skirting", "walnut", (-END + .062, s * side_y, .077), (.036, side_w, .154), density=.44)
+        box("skirting", "walnut", (-END - .062, s * side_y, .077), (.036, side_w, .154), density=.44)
+        box("door_frame", "walnut", (-END, s * (DOOR_W / 2 + .035), (DOOR_H + .04) / 2),
+            (.16, .07, DOOR_H + .04), density=.55)
+    box("walls", "plaster", (-END, 0, (DOOR_H + HEIGHT) / 2), (.1, DOOR_W, HEIGHT - DOOR_H))
+    box("door_frame", "walnut", (-END, 0, DOOR_H + .035), (.16, DOOR_W + .14, .07), density=.55)
+
+    # 后厅：后墙延续胡桃木格栅，与门洞正对。
+    back_x = -END - BACK
+    box("walls", "plaster", (back_x - .05, 0, HEIGHT / 2), (.1, WIDTH, HEIGHT), only=1)
+    collider("end_back", (back_x - .05, 0, HEIGHT / 2), (.1, WIDTH, HEIGHT))
+    box("skirting", "walnut", (back_x + .016, 0, .077), (.032, WIDTH, .154), density=.44)
     for j in range(-12, 13):
-        box("entry_slats", "walnut", (-END + .025, j * .116, HEIGHT / 2),
+        box("entry_slats", "walnut", (back_x + .025, j * .116, HEIGHT / 2),
             (.05, .076, HEIGHT), front=1, density=.46)
+    box("coving", "porcelain", (back_x + .06, 0, HEIGHT - .08), (.12, WIDTH, .16), density=.4)
+    box("cove_glow", "amber", (back_x + .076, 0, HEIGHT - .167), (.027, WIDTH, .014), density=.22)
 
     for s in (-1, 1):
         box("walls", "plaster", (END + .04, s * (SIDE - .30), HEIGHT / 2),
@@ -348,6 +381,453 @@ def bench(x, y):
         cushion(x + j * .47, y)
 
 
+def catmull(points, t):
+    """Catmull-Rom 插值 (x, y, z, r)，t ∈ [0, len - 1]。"""
+    i = min(int(t), len(points) - 2)
+    u = t - i
+    p0, p1, p2, p3 = points[max(i - 1, 0)], points[i], points[i + 1], points[min(i + 2, len(points) - 1)]
+    out = []
+    for k in range(4):
+        a, b, c, d = p0[k], p1[k], p2[k], p3[k]
+        out.append(.5 * ((2 * b) + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u
+                         + (-a + 3 * b - 3 * c + d) * u * u * u))
+    return tuple(out)
+
+
+def _ring(cx, cy, cz, r, nx, ny, nz, bx, by, bz, sides, lobes=0, fold=0.0, shrink=0.0):
+    """生成一圈截面顶点：(nx,ny,nz) 为面内法线，(bx,by,bz) 为副法线。"""
+    ring = []
+    for k in range(sides):
+        angle = TAU * k / sides
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        rr = r * (1 + fold * math.cos(lobes * angle)) if lobes else r
+        rr = max(.002, rr - shrink)
+        ring.append((cx + rr * (cos_a * nx + sin_a * bx),
+                     cy + rr * (cos_a * ny + sin_a * by),
+                     cz + rr * (cos_a * nz + sin_a * bz)))
+    return ring
+
+
+def sweep(name, mat, origin, controls, binormal=(0, 1, 0), sides=24, steps=4,
+          lobes=0, flute=0.0, rim=0.0, cap_start=False, cap_end=False, inner=0.0):
+    """沿样条放样的圆截面管体，单张展开 UV。
+
+    controls 为相对 origin 的 (x, y, z, r)。lobes/flute 让截面从喉部到口部逐渐
+    呈花瓣起伏（留声机喇叭），rim 在末端追加卷边截面，cap_start/cap_end 用扇形封口。
+    """
+    p = part(name, mat, origin)
+    samples = [catmull(controls, i / steps) for i in range((len(controls) - 1) * steps + 1)]
+    bx, by, bz = binormal
+    rings, centers, radii = [], [], []
+    inner_rings = []
+    nx = ny = nz = 0.0
+    tx = ty = tz = 0.0
+    count = len(samples)
+    fold = 0.0
+    expanded = []
+
+    def add_ring(cx, cy, cz, r, fold_now):
+        outer = _ring(cx, cy, cz, r, nx, ny, nz, bx, by, bz, sides, lobes, fold_now)
+        rings.append(outer)
+        centers.append((cx, cy, cz))
+        radii.append(r * (1 + fold_now))
+        if inner > 0:
+            inner_rings.append(_ring(cx, cy, cz, r, nx, ny, nz, bx, by, bz, sides, lobes, fold_now, inner))
+        expanded.append((cx, cy, cz, r, fold_now))
+
+    for i, (x, y, z, r) in enumerate(samples):
+        prev, nxt = samples[max(i - 1, 0)], samples[min(i + 1, count - 1)]
+        tx, ty, tz = nxt[0] - prev[0], nxt[1] - prev[1], nxt[2] - prev[2]
+        length = math.hypot(tx, ty, tz) or 1
+        tx, ty, tz = tx / length, ty / length, tz / length
+        nx, ny, nz = ty * bz - tz * by, tz * bx - tx * bz, tx * by - ty * bx
+        norm = math.hypot(nx, ny, nz) or 1
+        nx, ny, nz = nx / norm, ny / norm, nz / norm
+        fold = flute * (i / (count - 1)) ** 2 if lobes else 0.0
+        add_ring(origin[0] + x, origin[1] + y, origin[2] + z, r, fold)
+    if rim:
+        last = samples[-1]
+        for dist, grow in ((.004, .012), (.020, .020), (.042, .016), (.058, .004)):
+            add_ring(origin[0] + last[0] + tx * dist, origin[1] + last[1] + ty * dist,
+                     origin[2] + last[2] + tz * dist, last[3] + grow, fold)
+    path = [0.0]
+    for i in range(1, len(centers)):
+        path.append(path[-1] + math.dist(centers[i], centers[i - 1]))
+    total = path[-1] or 1
+    chart = p.chart(TAU * max(radii), total)
+    for i in range(len(rings) - 1):
+        v0, v1 = path[i] / total, path[i + 1] / total
+        for k in range(sides):
+            j = (k + 1) % sides
+            # 顶点顺序保证法线朝外，Cycles 烘焙时外表面才会受光。
+            p.face((rings[i][k], rings[i + 1][k], rings[i + 1][j], rings[i][j]), chart,
+                   ((k / sides, v0), (k / sides, v1), ((k + 1) / sides, v1), ((k + 1) / sides, v0)))
+    if inner > 0:
+        inner_chart = p.chart(TAU * max(radii), total)
+        for i in range(len(inner_rings) - 1):
+            v0, v1 = path[i] / total, path[i + 1] / total
+            for k in range(sides):
+                j = (k + 1) % sides
+                # 内壁反向绕序，法线朝向喇叭空腔。
+                p.face((inner_rings[i][k], inner_rings[i][j], inner_rings[i + 1][j], inner_rings[i + 1][k]),
+                       inner_chart,
+                       ((k / sides, v0), ((k + 1) / sides, v0), ((k + 1) / sides, v1), (k / sides, v1)))
+    if cap_start or cap_end:
+        cap = p.chart(2 * max(radii), 2 * max(radii))
+        for k in range(sides):
+            j = (k + 1) % sides
+            if cap_start:
+                p.face((centers[0], rings[0][k], rings[0][j]), cap,
+                       ((.5, .5), (.5 + .5 * math.cos(TAU * k / sides), .5 + .5 * math.sin(TAU * k / sides)),
+                        (.5 + .5 * math.cos(TAU * j / sides), .5 + .5 * math.sin(TAU * j / sides))))
+            if cap_end:
+                p.face((centers[-1], rings[-1][j], rings[-1][k]), cap,
+                       ((.5, .5), (.5 + .5 * math.cos(TAU * j / sides), .5 + .5 * math.sin(TAU * j / sides)),
+                        (.5 + .5 * math.cos(TAU * k / sides), .5 + .5 * math.sin(TAU * k / sides))))
+
+
+def torus(name, mat, center, axis, R, r, sides=10, steps=44):
+    """圆环体：axis 为环的法线方向（'x'/'y'/'z'）。"""
+    p = part(name, mat, center)
+    cx, cy, cz = center
+    if axis == "x":
+        e1, e2, ax = (0, 1, 0), (0, 0, 1), (1, 0, 0)
+    elif axis == "y":
+        e1, e2, ax = (0, 0, 1), (1, 0, 0), (0, 1, 0)
+    else:
+        e1, e2, ax = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    chart = p.chart(TAU * R, TAU * r)
+    rings = []
+    for i in range(steps):
+        a = TAU * i / steps
+        ca, sa = math.cos(a), math.sin(a)
+        dx, dy, dz = e1[0] * ca + e2[0] * sa, e1[1] * ca + e2[1] * sa, e1[2] * ca + e2[2] * sa
+        ring = []
+        for j in range(sides):
+            b = TAU * j / sides
+            rr = R + r * math.cos(b)
+            off = r * math.sin(b)
+            ring.append((cx + dx * rr + ax[0] * off, cy + dy * rr + ax[1] * off, cz + dz * rr + ax[2] * off))
+        rings.append(ring)
+    for i in range(steps):
+        i2 = (i + 1) % steps
+        u0, u1 = i / steps, (i + 1) / steps
+        for j in range(sides):
+            j2 = (j + 1) % sides
+            v0, v1 = j / sides, (j + 1) / sides
+            p.face((rings[i][j], rings[i2][j], rings[i2][j2], rings[i][j2]), chart,
+                   ((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+
+
+def gramophone():
+    """音乐角中心：胡桃木边桌、精工黄铜留声机、花纹地毯与桌面小物。"""
+    back_x, gx, top = -END - BACK, -END - BACK + .34, .775
+    # 花纹地毯：赤陶色底、墨绿宽边与金线
+    box("rug", "rug", (-10.1, 0, .011), (2.6, 1.8, .022), density=.72)
+    for s in (-1, 1):
+        box("rug_border", "felt", (-10.1 + s * 1.21, 0, .0255), (.10, 1.8, .007), density=.4)
+        box("rug_border", "felt", (-10.1, s * .81, .0255), (2.40, .10, .007), density=.4)
+        box("rug_line", "trim", (-10.1 + s * 1.13, 0, .026), (.018, 1.62, .006), density=.25)
+        box("rug_line", "trim", (-10.1, s * .73, .026), (2.24, .018, .006), density=.25)
+
+    # 边桌：台面线脚、抽屉与铜钮、车削桌腿与黄铜脚套、下层搁板
+    part("console", "walnut", (gx, 0, top - .02))
+    part("console_brass", "brass", (gx, 0, top - .1))
+    box("console", "walnut", (gx, 0, top - .017), (.52, 1.06, .034), density=.78)
+    box("console", "walnut", (gx, 0, top - .047), (.47, 1.0, .026), density=.5)
+    box("console", "walnut", (gx, 0, top - .1), (.44, .94, .08), density=.55)
+    box("console", "walnut", (gx + .224, 0, top - .1), (.016, .40, .058), density=.45)
+    tube("console_brass", "brass", (gx + .224, 0, top - .1), (gx + .252, 0, top - .1), .016, .011, sides=14)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            lx, ly = gx + sx * .195, sy * .45
+            tube("console", "walnut", (lx, ly, .045), (lx, ly, top - .06), .022, .034, sides=14)
+            tube("console", "walnut", (lx, ly, top - .062), (lx, ly, top - .034), .040, .030, sides=14)
+            tube("console_brass", "brass", (lx, ly, 0), (lx, ly, .05), .023, .026, sides=14)
+    box("console", "walnut", (gx, 0, .19), (.44, .90, .028), density=.55)
+    collider("console", (gx + .18, 0, .5), (1.04, 1.18, 1.0))
+
+    # ---- 留声机底座：分层线脚、铭牌与四角铜包边 ----
+    box("gramophone_base", "walnut", (gx, 0, top + .016), (.47, .39, .032), named=True, density=.9)
+    box("gramophone_base", "walnut", (gx, 0, top + .075), (.43, .35, .086), density=.8)
+    box("gramophone_base", "walnut", (gx, 0, top + .126), (.455, .375, .02), density=.7)
+    part("gramophone_metal", "brass", (gx, 0, top + .14))
+    box("gramophone_metal", "brass", (gx + .219, 0, top + .075), (.008, .20, .05), density=.45)
+    box("gramophone_metal", "brass", (gx, 0, top + .139), (.36, .29, .006), density=.45)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            box("gramophone_metal", "brass", (gx + sx * .211, sy * .171, top + .075), (.009, .012, .082), density=.3)
+
+    # 转盘：黄铜阶梯盘、深绿绒垫、黑胶唱片与圆标（唱片独立命名，可随音乐旋转）
+    cx, cy = gx + .035, 0
+    tube("gramophone_metal", "brass", (cx, cy, top + .142), (cx, cy, top + .152), .156, sides=48)
+    tube("gramophone_metal", "brass", (cx, cy, top + .152), (cx, cy, top + .162), .148, sides=48)
+    tube("gramophone_felt", "felt", (cx, cy, top + .162), (cx, cy, top + .167), .143, sides=44)
+    tube("gramophone_record", "vinyl", (cx, cy, top + .167), (cx, cy, top + .181), .140, sides=48)
+    parts["gramophone_record"].center = (cx, cy, top + .174)
+    tube("gramophone_label", "label", (cx, cy, top + .181), (cx, cy, top + .1845), .046, sides=28)
+    parts["gramophone_label"].center = (cx, cy, top + .1827)
+    tube("gramophone_metal", "brass", (cx, cy, top + .184), (cx, cy, top + .20), .005, sides=10)
+    tube("gramophone_metal", "brass", (cx, cy, top + .20), (cx, cy, top + .207), .009, sides=12)
+
+    # 唱臂：阶梯轴座、S 形弯管、圆形唱头
+    px, py = gx - .13, .14
+    tube("gramophone_metal", "brass", (px, py, top + .142), (px, py, top + .154), .034, sides=22)
+    tube("gramophone_metal", "brass", (px, py, top + .154), (px, py, top + .168), .024, sides=18)
+    tube("gramophone_metal", "brass", (px, py, top + .168), (px, py, top + .212), .013, sides=14)
+    tube("gramophone_metal", "brass", (px, py, top + .212), (px, py, top + .23), .019, .026, sides=16)
+    arm_o = (px, py, top + .238)
+    arm_controls = [
+        (0, 0, 0, .0125),
+        (.035, -.02, .006, .0115),
+        (.085, -.05, .004, .0105),
+        (.13, -.075, -.006, .0098),
+        (.17, -.092, -.027, .0098),
+        (.192, -.10, -.045, .011),
+    ]
+    sweep("gramophone_metal", "brass", arm_o, arm_controls, binormal=(0, 0, 1), sides=14, steps=4)
+    ex, ey = arm_o[0] + .192, arm_o[1] - .10
+    tube("gramophone_metal", "brass", (ex, ey, top + .181), (ex, ey, top + .205), .033, sides=26)
+    tube("gramophone_metal", "brass", (ex, ey, top + .181), (ex, ey, top + .187), .038, sides=26)
+
+    # 大喇叭：上扬的晨光花形，10 瓣褶皱 + 卷边
+    horn_controls = [
+        (-.105, 0, .004, .030),
+        (-.155, 0, .085, .032),
+        (-.178, 0, .195, .040),
+        (-.152, 0, .315, .058),
+        (-.078, 0, .415, .086),
+        (.028, 0, .475, .124),
+        (.148, 0, .505, .170),
+        (.258, 0, .565, .220),
+        (.335, 0, .655, .270),
+    ]
+    sweep("gramophone_horn", "horn", (gx, 0, top + .145), horn_controls,
+          binormal=(0, 1, 0), sides=72, steps=5, lobes=10, flute=.062, rim=.02, inner=.008)
+    tube("gramophone_metal", "brass", (gx - .094, 0, top + .134), (gx - .107, 0, top + .176), .052, .036, sides=26)
+
+    # 侧面摇柄：装饰盘、曲柄与胡桃木握把
+    hx = gx + .02
+    tube("gramophone_metal", "brass", (hx, -.176, top + .075), (hx, -.186, top + .075), .024, sides=18)
+    tube("gramophone_metal", "brass", (hx, -.186, top + .075), (hx, -.262, top + .075), .0095, sides=12)
+    tube("gramophone_metal", "brass", (hx, -.262, top + .075), (hx, -.262, top - .01), .0088, sides=12)
+    tube("gramophone_base", "walnut", (hx - .0, -.262, top + .005), (hx, -.262, top - .05), .019, .015, sides=16)
+    tube("gramophone_metal", "brass", (hx, -.262, top - .05), (hx, -.262, top - .063), .012, .007, sides=12)
+
+    # 下层搁板：旧书一摞与黄铜烛台
+    box("book_a", "rug", (gx - .02, .24, .221), (.25, .19, .034), density=.52)
+    box("book_a", "label", (gx - .013, .24, .221), (.244, .18, .026), density=.35)
+    box("book_b", "felt", (gx - .015, .245, .254), (.23, .17, .03), density=.5)
+    box("book_b", "label", (gx - .008, .245, .254), (.224, .162, .022), density=.32)
+    box("book_c", "seat", (gx - .02, .25, .284), (.21, .155, .028), density=.48)
+    box("book_c", "label", (gx - .013, .25, .284), (.204, .148, .02), density=.3)
+    csx, csy, csz = gx + .04, -.28, .204
+    tube("console_brass", "brass", (csx, csy, csz), (csx, csy, csz + .014), .042, .036, sides=22)
+    tube("console_brass", "brass", (csx, csy, csz + .014), (csx, csy, csz + .07), .009, .011, sides=14)
+    tube("console_brass", "brass", (csx, csy, csz + .07), (csx, csy, csz + .085), .019, sides=14)
+    tube("console_brass", "brass", (csx, csy, csz + .085), (csx, csy, csz + .125), .012, .015, sides=14)
+    tube("console_brass", "brass", (csx, csy, csz + .125), (csx, csy, csz + .145), .024, .028, sides=18)
+    tube("candle", "label", (csx, csy, csz + .13), (csx, csy, csz + .265), .0125, sides=14)
+    tube("candle_flame", "amber", (csx, csy, csz + .268), (csx, csy, csz + .298), .0075, .0015, sides=10)
+
+
+def lounge():
+    """音乐角周边陈设：唱片柜与黑胶木箱、丝绒矮凳、青瓷花瓶与干枝、挂钟、装饰画、壁灯与吊灯。"""
+    back_x = -END - BACK
+    gx = -END - BACK + .34
+
+    # ---- 唱片柜（后墙一侧）：抽屉、铜钮、车削腿、台面黑胶木箱与旧书 ----
+    cx, cy = -11.71, -2.72
+    part("cabinet", "walnut", (cx, cy, .45))
+    part("cabinet_brass", "brass", (cx, cy, .5))
+    box("cabinet", "walnut", (cx, cy, .455), (.42, 1.0, .57), density=.62)
+    box("cabinet", "walnut", (cx, cy, .757), (.46, 1.06, .036), density=.6)
+    box("cabinet", "walnut", (cx, cy, .152), (.44, 1.02, .034), density=.45)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            lx, ly = cx + sx * .16, cy + sy * .44
+            tube("cabinet", "walnut", (lx, ly, .045), (lx, ly, .15), .016, .026, sides=12)
+            tube("cabinet_brass", "brass", (lx, ly, 0), (lx, ly, .05), .018, .021, sides=12)
+    for dy in (-.245, .245):
+        box("cabinet", "walnut", (cx + .214, cy + dy, .53), (.014, .40, .335), density=.5)
+        box("cabinet", "walnut", (cx + .222, cy + dy, .53), (.012, .34, .27), density=.45)
+        tube("cabinet_brass", "brass", (cx + .222, cy + dy, .56), (cx + .25, cy + dy, .56), .015, .011, sides=14)
+    collider("cabinet", (cx + .02, cy, .42), (.54, 1.1, .86))
+
+    kx, ky, kz = cx, cy + .12, .775
+    box("crate", "walnut", (kx, ky, kz + .008), (.30, .34, .016), density=.5)
+    for sx in (-1, 1):
+        box("crate", "walnut", (kx + sx * .145, ky, kz + .12), (.014, .36, .21), density=.45)
+    for sy in (-1, 1):
+        box("crate", "walnut", (kx, ky + sy * .17, kz + .12), (.28, .014, .21), density=.45)
+    sleeve_parts = [("sleeve_a", "seat"), ("sleeve_b", "felt"), ("sleeve_c", "label"),
+                    ("sleeve_d", "rug"), ("sleeve_a", "seat"), ("sleeve_b", "felt"),
+                    ("sleeve_c", "label")]
+    for i, (part_name, mat) in enumerate(sleeve_parts):
+        height = .285 + (i % 3) * .014
+        box(part_name, mat, (kx + .085 - i * .015, ky - .075 + i * .037, kz + .012 + height / 2),
+            (.011, .30 - (i % 2) * .004, height), density=.55)
+    box("book_d", "seat", (cx, cy - .35, kz + .014), (.24, .17, .028), density=.45)
+    box("book_b", "felt", (cx + .01, cy - .345, kz + .042), (.22, .155, .026), density=.45)
+
+    # ---- 丝绒矮凳：圆润轮廓、滚边与黄铜底圈 ----
+    px2, py2 = -10.35, 2.35
+    sweep("pouf", "felt", (px2, py2, 0), [
+        (0, 0, .03, .20),
+        (0, 0, .06, .265),
+        (0, 0, .17, .285),
+        (0, 0, .30, .288),
+        (0, 0, .385, .262),
+        (0, 0, .43, .17),
+        (0, 0, .45, .075),
+        (0, 0, .456, .012),
+    ], sides=40, steps=4, cap_start=True, cap_end=True)
+    torus("pouf_trim", "trim", (px2, py2, .385), "z", .262, .011, sides=8, steps=48)
+    tube("pouf_trim", "trim", (px2, py2, .448), (px2, py2, .462), .024, .008, sides=14)
+    torus("brass_fittings", "brass", (px2, py2, .034), "z", .205, .011, sides=8, steps=40)
+    collider("pouf", (px2, py2, .25), (.62, .62, .5))
+
+    # ---- 青瓷落地花瓶与干枝 ----
+    vx, vy = -11.32, 3.12
+    sweep("vase", "celadon", (vx, vy, 0), [
+        (0, 0, 0, .105),
+        (0, 0, .02, .155),
+        (0, 0, .15, .225),
+        (0, 0, .33, .245),
+        (0, 0, .49, .185),
+        (0, 0, .57, .10),
+        (0, 0, .61, .088),
+        (0, 0, .648, .112),
+    ], sides=36, steps=4, cap_start=True)
+    torus("vase_band", "trim", (vx, vy, .335), "z", .244, .009, sides=8, steps=44)
+    collider("vase", (vx, vy, .42), (.52, .52, .85))
+    origin_b = (vx, vy, .60)
+    spine_count = 0
+
+    def spray(az, pairs, leaf_part):
+        ca, sa = math.cos(az), math.sin(az)
+        world = [(r * ca, r * sa, z, rad) for r, z, rad in pairs]
+        sweep("branch", "branch", origin_b, world, binormal=(-sa, ca, 0.0), sides=8, steps=4)
+        total = (len(world) - 1) * 4
+        t = 1.2
+        index = spine_count
+        while t <= total - .25:
+            x, y, z, _ = catmull(world, t)
+            x2, y2, z2, _ = catmull(world, min(t + .3, total))
+            tx, ty, tz = x2 - x, y2 - y, z2 - z
+            ln = math.hypot(tx, ty, tz) or 1
+            tx, ty, tz = tx / ln, ty / ln, tz / ln
+            nxx, nyy, nzz = ty * 0 - tz * ca, tz * (-sa) - tx * 0, tx * ca - ty * (-sa)
+            norm = math.hypot(nxx, nyy, nzz) or 1
+            nxx, nyy, nzz = nxx / norm, nyy / norm, nzz / norm
+            ang = .74 if index % 2 == 0 else -.74
+            c2, s2 = math.cos(ang), math.sin(ang)
+            dx, dy, dz = tx * c2 + nxx * s2, ty * c2 + nyy * s2, tz * c2 + nzz * s2
+            ox, oy, oz = -tx * s2 + nxx * c2, -ty * s2 + nyy * c2, -tz * s2 + nzz * c2
+            length = .09 * (1 - .28 * t / total) + .014
+            width = .03
+            bx_, by_, bz_ = origin_b[0] + x, origin_b[1] + y, origin_b[2] + z
+            tip = (bx_ + dx * length, by_ + dy * length, bz_ + dz * length)
+            mid = length * .42
+            left = (bx_ + dx * mid + ox * width, by_ + dy * mid + oy * width, bz_ + dz * mid + oz * width)
+            right = (bx_ + dx * mid - ox * width, by_ + dy * mid - oy * width, bz_ + dz * mid - oz * width)
+            leaf = parts.get(leaf_part)
+            if leaf is None:
+                mat = "foliage" if leaf_part == "foliage_a" else "foliage2"
+                leaf = part(leaf_part, mat, origin_b)
+            ch = leaf.chart(.06, .09)
+            nx_ = (left[1] - by_) * (tip[2] - bz_) - (left[2] - bz_) * (tip[1] - by_)
+            ny_ = (left[2] - bz_) * (tip[0] - bx_) - (left[0] - bx_) * (tip[2] - bz_)
+            nz_ = (left[0] - bx_) * (tip[1] - by_) - (left[1] - by_) * (tip[0] - bx_)
+            if abs(nx_) > 1e-6:
+                flip = nx_ < 0
+            else:
+                flip = nz_ < 0
+            if flip:
+                leaf.face(((bx_, by_, bz_), right, tip, left), ch, QUAD)
+            else:
+                leaf.face(((bx_, by_, bz_), left, tip, right), ch, QUAD)
+            index += 1
+            t += .72
+        return index
+
+    spine_count = spray(-0.52, [(0, 0, .010), (.02, .22, .009), (.07, .45, .008), (.13, .68, .007),
+                                (.20, .86, .005), (.30, 1.02, .003)], "foliage_a")
+    spine_count = spray(0.22, [(0, 0, .009), (-.03, .18, .008), (-.05, .38, .007), (-.04, .58, .006),
+                               (-.01, .76, .005), (.04, .90, .004), (.11, 1.02, .003)], "foliage_b")
+    spine_count = spray(0.95, [(0, 0, .008), (.02, .15, .008), (.06, .30, .007), (.13, .43, .006),
+                               (.22, .52, .005), (.31, .60, .003)], "foliage_a")
+    spine_count = spray(1.95, [(0, 0, .008), (-.02, .14, .007), (-.05, .27, .006), (-.10, .40, .005),
+                               (-.16, .50, .004), (-.20, .58, .003)], "foliage_b")
+
+    # ---- 复古挂钟（左侧墙面）：黄铜圈、米白钟面、刻度与指针 ----
+    wy, wz = 2.72, 2.28
+    torus("clock", "brass", (back_x + .024, wy, wz), "x", .225, .019, sides=10, steps=56)
+    tube("clock_face", "clockface", (back_x + .01, wy, wz), (back_x + .022, wy, wz), .21, sides=48)
+    tube("brass_fittings", "brass", (back_x + .026, wy, wz), (back_x + .04, wy, wz), .016, .010, sides=16)
+    marks = part("clock_marks", "bronze", (back_x + .026, wy, wz))
+    ch = marks.chart(.5, .5)
+
+    def clock_quad(angle, r1, r2, half, x):
+        ty_, tz_ = math.sin(angle), math.cos(angle)
+        oy_, oz_ = math.cos(angle), -math.sin(angle)
+        pts = []
+        for rr, ss in ((r1, 1), (r2, 1), (r2, -1), (r1, -1)):
+            pts.append((x, wy + ty_ * rr + oy_ * half * ss, wz + tz_ * rr + oz_ * half * ss))
+        marks.face(pts, ch, QUAD)
+
+    def clock_hand(angle, length, w0, w1, x):
+        ty_, tz_ = math.sin(angle), math.cos(angle)
+        oy_, oz_ = math.cos(angle), -math.sin(angle)
+        pts = []
+        for rr, ss in ((-.028, w0), (length, w1), (length, -w1), (-.028, -w0)):
+            pts.append((x, wy + ty_ * rr + oy_ * ss, wz + tz_ * rr + oz_ * ss))
+        marks.face(pts, ch, QUAD)
+
+    for i in range(12):
+        angle = TAU * i / 12
+        if i % 3 == 0:
+            clock_quad(angle, .162, .19, .0065, back_x + .025)
+        else:
+            clock_quad(angle, .173, .19, .0035, back_x + .025)
+    clock_hand(TAU * (10.17 / 12), .112, .0085, .003, back_x + .0265)
+    clock_hand(TAU * (10 / 60), .165, .0062, .0022, back_x + .031)
+
+    # ---- 装饰画（右侧墙面，画芯由 Three.js 用 Canvas 绘制） ----
+    for index, frame_y in enumerate((-2.55, -3.25), start=1):
+        fz = 1.98
+        for s in (-1, 1):
+            box("poster_frames", "walnut", (back_x + .018, frame_y + s * .245, fz), (.036, .05, .70), density=.5)
+            box("poster_frames", "walnut", (back_x + .018, frame_y, fz + s * .325), (.036, .44, .05), density=.5)
+        frame = part("poster_%d" % index, "porcelain", (back_x + .02, frame_y, fz))
+        frame.face([(back_x + .026, frame_y + (u - .5) * .45, fz + (v - .5) * .62) for u, v in QUAD],
+                   frame.chart(.45, .62))
+
+    # ---- 后墙壁灯 ----
+    for sy in (-1, 1):
+        y = sy * 1.25
+        box("sconce_plate", "brass", (back_x + .012, y, 2.12), (.024, .09, .16), density=.5)
+        tube("sconce_arm", "brass", (back_x + .02, y, 2.10), (back_x + .13, y, 2.15), .011, sides=10)
+        tube("sconce_arm", "brass", (back_x + .112, y, 2.14), (back_x + .13, y, 2.158), .03, .04, sides=18)
+        tube("sconce_glow", "amber", (back_x + .13, y, 2.15), (back_x + .13, y, 2.29), .036, .05, sides=20)
+
+    # ---- 吊灯：吸顶盘、拉杆、花形灯罩与灯泡 ----
+    px = gx + .30
+    tube("pendant_cord", "rail", (px, 0, HEIGHT), (px, 0, HEIGHT - .33), .0075, sides=10)
+    tube("brass_fittings", "brass", (px, 0, HEIGHT), (px, 0, HEIGHT - .02), .026, .064, sides=24)
+    sweep("pendant_shade", "brass", (px, 0, 0), [
+        (0, 0, HEIGHT - .33, .02),
+        (0, 0, HEIGHT - .36, .038),
+        (0, 0, HEIGHT - .40, .076),
+        (0, 0, HEIGHT - .445, .112),
+        (0, 0, HEIGHT - .466, .122),
+    ], sides=36, steps=4)
+    torus("pendant_shade", "brass", (px, 0, HEIGHT - .468), "z", .122, .008, sides=8, steps=40)
+    tube("pendant_glow", "amber", (px, 0, HEIGHT - .44), (px, 0, HEIGHT - .47), .05, .04, sides=22)
+    tube("pendant_glow", "amber", (px, 0, HEIGHT - .47), (px, 0, HEIGHT - .515), .04, .018, sides=22)
+    tube("pendant_glow", "amber", (px, 0, HEIGHT - .515), (px, 0, HEIGHT - .528), .018, .006, sides=18)
+
+
 def light(name, kind, origin, target, watts, color, size):
     data = bpy.data.lights.new(name, kind)
     obj = bpy.data.objects.new(name, data)
@@ -362,6 +842,8 @@ def light(name, kind, origin, target, watts, color, size):
         data.shadow_soft_size = size
     elif kind == "SUN":
         data.angle = math.radians(size)
+    elif kind == "POINT":
+        data.shadow_soft_size = size
 
 
 def illumination():
@@ -371,6 +853,14 @@ def illumination():
     for i in (-1, 0, 1):
         x = i * LENGTH / 3.2
         light(f"fill_{i}", "AREA", (x, 0, HEIGHT - .06), (x, 0, 0), 103, (.94, .96, 1), 3.8)
+    # 音乐角：顶面补光 + 打向留声机的重点灯。
+    light("back_fill", "AREA", (-END - BACK / 2, 0, HEIGHT - .06), (-END - BACK / 2, 0, 0),
+          94, (.97, .9, .8), 3.2)
+    light("back_accent", "SPOT", (-END - BACK + .64, 0, HEIGHT - .5), (-END - BACK + .44, 0, 1.05),
+          62, (1, .82, .6), .05)
+    # 两侧角落的小暖光，照亮青瓷花瓶、干枝、丝绒矮凳与唱片柜。
+    light("corner_vase", "POINT", (-10.95, 2.75, 2.15), (-10.95, 2.75, 2.15), 22, (1, .85, .66), .25)
+    light("corner_cabinet", "POINT", (-10.95, -2.75, 2.15), (-10.95, -2.75, 2.15), 18, (1, .85, .66), .25)
 
 
 def pack():
@@ -569,6 +1059,8 @@ def main():
         exhibits()
         bench(-2.6, AISLE/2 + .35)
         bench(2.6, -AISLE/2 - .35)
+        gramophone()
+        lounge()
         illumination()
         scale = None
         if not options.no_bake:

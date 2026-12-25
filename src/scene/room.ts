@@ -103,6 +103,219 @@ function titlePlate(month: number) {
   }
   return canvas
 }
+function spaced(c: CanvasRenderingContext2D, text: string, x: number, y: number, gap: number) {
+  const widths = [...text].map((ch) => c.measureText(ch).width)
+  const total = widths.reduce((sum, w) => sum + w, 0) + gap * (text.length - 1)
+  let cursor = x - total / 2
+  const align = c.textAlign
+  c.textAlign = 'left'
+  ;[...text].forEach((ch, i) => {
+    c.fillText(ch, cursor, y)
+    cursor += widths[i] + gap
+  })
+  c.textAlign = align
+}
+function sparkle(c: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  c.beginPath()
+  c.moveTo(x, y - size)
+  c.quadraticCurveTo(x, y, x + size, y)
+  c.quadraticCurveTo(x, y, x, y + size)
+  c.quadraticCurveTo(x, y, x - size, y)
+  c.quadraticCurveTo(x, y, x, y - size)
+  c.fill()
+}
+// 音乐角墙上的两幅复古装饰画：1 年度音乐会（暖色海报），2 夜曲（拱窗夜色）。
+function posterPlate(kind: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 480
+  canvas.height = 640
+  const c = canvas.getContext('2d')!
+  c.textAlign = 'center'
+  c.textBaseline = 'alphabetic'
+  if (kind === 1) {
+    c.fillStyle = '#efe3ca'
+    c.fillRect(0, 0, 480, 640)
+    const grad = c.createLinearGradient(0, 0, 0, 640)
+    grad.addColorStop(0, '#f6ecd8')
+    grad.addColorStop(1, '#e7d7b8')
+    c.fillStyle = grad
+    c.fillRect(0, 0, 480, 640)
+    c.strokeStyle = '#5b4230'
+    c.lineWidth = 6
+    c.strokeRect(26, 26, 428, 588)
+    c.lineWidth = 2
+    c.strokeRect(40, 40, 400, 560)
+    c.fillStyle = '#7a5233'
+    c.font = '600 18px Georgia, "Times New Roman", serif'
+    c.fillText('A N N U A L   C O N C E R T', 240, 100)
+    c.fillStyle = '#4a3222'
+    c.font = '700 60px "Songti SC", "STSong", "SimSun", serif'
+    spaced(c, '年度音乐会', 240, 178, 12)
+    c.strokeStyle = '#a4542f'
+    c.lineWidth = 3
+    c.beginPath()
+    c.moveTo(118, 206)
+    c.lineTo(214, 206)
+    c.moveTo(266, 206)
+    c.lineTo(362, 206)
+    c.stroke()
+    c.fillStyle = '#a4542f'
+    c.beginPath()
+    c.moveTo(240, 198)
+    c.lineTo(248, 206)
+    c.lineTo(240, 214)
+    c.lineTo(232, 206)
+    c.closePath()
+    c.fill()
+    // 中央拱窗：暖阳、声波与层叠山丘
+    c.save()
+    c.beginPath()
+    c.rect(94, 238, 292, 204)
+    c.clip()
+    c.fillStyle = '#ecd4a4'
+    c.fillRect(94, 238, 292, 204)
+    c.fillStyle = '#c9853f'
+    c.beginPath()
+    c.arc(240, 342, 50, 0, Math.PI * 2)
+    c.fill()
+    c.strokeStyle = '#a4542f'
+    c.lineWidth = 3
+    for (const radius of [64, 76, 88]) {
+      c.beginPath()
+      c.arc(240, 342, radius, Math.PI * 1.08, Math.PI * 1.92)
+      c.stroke()
+    }
+    c.fillStyle = '#b6824f'
+    c.beginPath()
+    c.ellipse(150, 428, 96, 74, 0, 0, Math.PI * 2)
+    c.ellipse(330, 430, 110, 84, 0, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#7d6748'
+    c.beginPath()
+    c.ellipse(240, 452, 118, 72, 0, 0, Math.PI * 2)
+    c.ellipse(104, 456, 80, 60, 0, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#3f4f3f'
+    c.beginPath()
+    c.ellipse(196, 486, 100, 54, 0, 0, Math.PI * 2)
+    c.ellipse(360, 490, 84, 48, 0, 0, Math.PI * 2)
+    c.fill()
+    c.restore()
+    c.strokeStyle = '#5b4230'
+    c.lineWidth = 4
+    c.strokeRect(94, 238, 292, 204)
+    // 音符点缀
+    c.fillStyle = '#a4542f'
+    for (const [nx, ny, s] of [
+      [132, 300, 1],
+      [352, 292, 0.85],
+    ] as const) {
+      c.save()
+      c.translate(nx, ny)
+      c.scale(s, s)
+      c.beginPath()
+      c.ellipse(0, 0, 9, 6.5, -0.35, 0, Math.PI * 2)
+      c.fill()
+      c.fillRect(7, -30, 3.5, 30)
+      c.beginPath()
+      c.moveTo(10.5, -30)
+      c.quadraticCurveTo(24, -24, 22, -12)
+      c.quadraticCurveTo(18, -20, 10.5, -21)
+      c.closePath()
+      c.fill()
+      c.restore()
+    }
+    c.fillStyle = '#5b3f2a'
+    c.font = '600 22px "Songti SC", "SimSun", serif'
+    spaced(c, '留声机里的这一年', 240, 496, 4)
+    c.fillStyle = '#8a5f3c'
+    c.font = 'italic 17px Georgia, "Times New Roman", serif'
+    c.fillText('Anno 2026  ·  Private Exhibition', 240, 528)
+    c.fillStyle = '#a4542f'
+    c.beginPath()
+    c.moveTo(190, 556)
+    c.lineTo(240, 550)
+    c.lineTo(290, 556)
+    c.lineTo(240, 562)
+    c.closePath()
+    c.fill()
+  } else {
+    c.fillStyle = '#f0e4cc'
+    c.fillRect(0, 0, 480, 640)
+    c.strokeStyle = '#5b4230'
+    c.lineWidth = 6
+    c.strokeRect(26, 26, 428, 588)
+    c.lineWidth = 2
+    c.strokeRect(40, 40, 400, 560)
+    c.fillStyle = '#7a5233'
+    c.font = '600 17px Georgia, "Times New Roman", serif'
+    c.fillText('N I G H T   P I E C E', 240, 98)
+    // 拱窗夜色
+    const arch = () => {
+      c.beginPath()
+      c.moveTo(118, 470)
+      c.lineTo(118, 268)
+      c.arc(240, 268, 122, Math.PI, 0)
+      c.lineTo(362, 470)
+      c.closePath()
+    }
+    c.save()
+    arch()
+    c.clip()
+    const sky = c.createLinearGradient(0, 146, 0, 470)
+    sky.addColorStop(0, '#1f3340')
+    sky.addColorStop(1, '#3d5762')
+    c.fillStyle = sky
+    c.fillRect(110, 130, 260, 350)
+    c.fillStyle = '#f1dfae'
+    c.beginPath()
+    c.arc(292, 238, 42, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#e4d09a'
+    c.beginPath()
+    c.arc(278, 228, 8, 0, Math.PI * 2)
+    c.arc(306, 250, 5, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#f6ebc8'
+    const stars: [number, number, number][] = [
+      [152, 206, 5],
+      [196, 172, 3],
+      [224, 214, 2.4],
+      [176, 262, 2],
+      [336, 190, 4],
+      [258, 168, 2.2],
+      [146, 316, 2.2],
+      [330, 300, 2.4],
+    ]
+    for (const [sx, sy, size] of stars) sparkle(c, sx, sy, size)
+    c.fillStyle = '#2d4a49'
+    c.beginPath()
+    c.ellipse(150, 458, 96, 62, 0, 0, Math.PI * 2)
+    c.ellipse(336, 462, 108, 70, 0, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#213b3b'
+    c.beginPath()
+    c.ellipse(240, 482, 120, 50, 0, 0, Math.PI * 2)
+    c.fill()
+    c.fillStyle = '#14292a'
+    c.beginPath()
+    c.ellipse(190, 506, 110, 40, 0, 0, Math.PI * 2)
+    c.ellipse(346, 512, 84, 36, 0, 0, Math.PI * 2)
+    c.fill()
+    c.restore()
+    arch()
+    c.strokeStyle = '#b88a52'
+    c.lineWidth = 5
+    c.stroke()
+    c.fillStyle = '#4a3222'
+    c.font = '700 58px "Songti SC", "STSong", "SimSun", serif'
+    spaced(c, '夜曲', 240, 548, 26)
+    c.fillStyle = '#8a5f3c'
+    c.font = 'italic 18px Georgia, "Times New Roman", serif'
+    c.fillText('N O C T U R N E', 240, 580)
+  }
+  return canvas
+}
 function paint(mesh: Mesh, canvas: HTMLCanvasElement, flipY: boolean) {
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
@@ -157,6 +370,8 @@ export async function loadRoom(notice: (msg: string) => void) {
   }
   const colliders: Box3[] = [],
     panels: Panel[] = []
+  const gramophoneParts: Mesh[] = [],
+    records: Mesh[] = []
   const nodes: Mesh[] = []
   root.traverse((obj) => {
     if (obj instanceof Mesh) nodes.push(obj)
@@ -176,6 +391,10 @@ export async function loadRoom(notice: (msg: string) => void) {
       paint(obj, titlePlate(Number(name.slice(6))), fallback)
       continue
     }
+    if (name === 'poster_1' || name === 'poster_2') {
+      paint(obj, posterPlate(name === 'poster_1' ? 1 : 2), false)
+      continue
+    }
     if (baked && obj.geometry.hasAttribute('uv1')) {
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
       for (const mat of materials)
@@ -185,6 +404,8 @@ export async function loadRoom(notice: (msg: string) => void) {
         }
     }
     if (/^panel_\d\d$/.test(name)) panels.push(new Panel(obj))
+    if (name.startsWith('gramophone_') || name === 'console') gramophoneParts.push(obj)
+    if (name === 'gramophone_record' || name === 'gramophone_label') records.push(obj)
   }
   panels.sort((a, b) => a.month - b.month)
   if (!baked) illuminate(root, panels)
@@ -194,6 +415,7 @@ export async function loadRoom(notice: (msg: string) => void) {
     colliders,
     spawn,
     panels,
+    gramophone: gramophoneParts.length ? { parts: gramophoneParts, records } : undefined,
     fallback,
     baked: !!baked,
     origin: spawn.getWorldPosition(new Vector3()),

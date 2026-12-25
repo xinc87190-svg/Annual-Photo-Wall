@@ -2,8 +2,8 @@
   "name": "annual-memories",
   "private": true,
   "type": "module",
-  "version": "1.0.1",
-  "description": "一间可以走进去的私人影展：可离线运行的 3D 年度照片展厅与时空隧道（Three.js + Vite + 零第三方依赖 Node 服务）",
+  "version": "1.1.0",
+  "description": "一间可以走进去的私人影展：可离线运行的 3D 年度照片展厅、时空隧道与留声机音乐角（Three.js + Vite + 零第三方依赖 Node 服务）",
   "license": "MIT",
   "engines": {
     "node": ">=22.12.0"
@@ -26,7 +26,8 @@
     "test:recovery": "node scripts/check-recovery.mjs",
     "test:share": "node scripts/check-sharing.mjs",
     "test:s3": "node scripts/check-s3.mjs",
-    "check:model": "node scripts/check-model.mjs"
+    "check:model": "node scripts/check-model.mjs",
+    "test:audio": "node scripts/check-audio.mjs"
   },
   "dependencies": {
     "fflate": "0.8.2",

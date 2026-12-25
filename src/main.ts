@@ -6,6 +6,7 @@ import {
   Scene,
   PerspectiveCamera,
   Vector3,
+  Box3,
   SRGBColorSpace,
   ACESFilmicToneMapping,
 } from 'three'
@@ -19,6 +20,7 @@ import { Picker } from './interaction/pick'
 import { Editor } from './interaction/edit'
 import { bindImport } from './interaction/importer'
 import { Journey } from './controls/journey'
+import { Gramophone } from './audio/gramophone'
 import { bindStick } from './ui/stick'
 import { bindSizing } from './ui/sizing'
 import { displayPhoto, initViewer, releaseViewer, upgradePhoto } from './ui/viewer'
@@ -46,6 +48,9 @@ interface Check {
   tunnel: boolean
   progress: number
   position: number[]
+  music: boolean
+  gramophone: boolean
+  gramophoneAt: { x: number; y: number } | null
   frames: {
     id: string
     month: number
@@ -104,6 +109,14 @@ async function start() {
   bindStick(walk)
   const entrance = walk.snapshot()
   const pick = new Picker(camera, canvas, panels)
+  if (room.gramophone) pick.registerHotspot('gramophone', room.gramophone.parts)
+  let gramophoneFocus: Vector3 | undefined
+  if (room.gramophone) {
+    const bounds = new Box3()
+    for (const part of room.gramophone.parts)
+      if (!part.name.startsWith('console')) bounds.expandByObject(part)
+    if (!bounds.isEmpty()) gramophoneFocus = bounds.getCenter(new Vector3())
+  }
   const walls = panels.map((panel) => new PhotoWall(panel))
   const frames = () => walls.flatMap((w) => w.frames)
   const small = matchMedia('(max-width: 700px)').matches
@@ -280,6 +293,37 @@ async function start() {
     },
     failed,
   )
+  const gramophone = new Gramophone(album, !visitor)
+  function reloadMusic() {
+    void exhibition.music().then((source) => {
+      if (source) gramophone.loadExternal(source.src, source.name, true)
+      else gramophone.unload()
+    })
+  }
+  function gramophoneClick() {
+    if (visitor) {
+      if (!gramophone.music.name) return notice('留声机里还没有音乐')
+      gramophone.toggle()
+      notice(gramophone.music.playing ? '正在播放：' + gramophone.music.name : '音乐已暂停')
+      return
+    }
+    gramophone.openDialog()
+  }
+  void exhibition.music().then((source) => {
+    if (source) {
+      gramophone.loadExternal(source.src, source.name, true)
+      return
+    }
+    if (visitor) return
+    try {
+      if (!localStorage.getItem('annual-memories.music-tip')) {
+        localStorage.setItem('annual-memories.music-tip', '1')
+        notice('入口后方新设了音乐角，点击留声机可以添加背景音乐')
+      }
+    } catch {
+      /* 忽略存储异常 */
+    }
+  })
   const { hasPreview, refreshToggle } = visitor
     ? { hasPreview: () => false, refreshToggle: () => {} }
     : bindImport({
@@ -294,6 +338,7 @@ async function start() {
         activeMonth: () => activeMonth,
         visit,
         stop: stopInput,
+        refreshMusic: reloadMusic,
       })
   el('inspect').onclick = () => {
     if (editor.selected) open(editor.selected)
@@ -439,9 +484,15 @@ async function start() {
           handle = undefined
         }
       }
-      const file = await buildOfflineGallery(frames(), original, (done, total) => {
-        notice(total ? '正在打包离线展厅 ' + done + ' / ' + total : '正在打包离线展厅…')
-      })
+      const audio = (await album.audio()) ?? null
+      const file = await buildOfflineGallery(
+        frames(),
+        original,
+        (done, total) => {
+          notice(total ? '正在打包离线展厅 ' + done + ' / ' + total : '正在打包离线展厅…')
+        },
+        audio,
+      )
       const size = Math.max(0.1, Math.round((file.size / 1048576) * 10) / 10)
       if (handle) {
         const writable = await handle.createWritable()
@@ -473,6 +524,7 @@ async function start() {
     startX: number
     startY: number
     frame?: PhotoFrame
+    spot?: string
     moved: boolean
   }
   let pressed: Press | undefined
@@ -483,8 +535,9 @@ async function start() {
     canvas.setPointerCapture(e.pointerId)
     const x = e.clientX,
       y = e.clientY,
-      frame = journey.view ? journey.view.pick(x, y) : pick.photo(x, y)
-    pressed = { id: e.pointerId, x, y, startX: x, startY: y, frame, moved: false }
+      frame = journey.view ? journey.view.pick(x, y) : pick.photo(x, y),
+      spot = journey.view ? undefined : pick.hotspot(x, y)
+    pressed = { id: e.pointerId, x, y, startX: x, startY: y, frame, spot, moved: false }
     if (editor.enabled && frame) editor.start(frame, x, y)
   })
   canvas.addEventListener('pointermove', (e) => {
@@ -493,7 +546,8 @@ async function start() {
       y = e.clientY
     if (!pressed) {
       if (journey.view) canvas.style.cursor = journey.view.pick(x, y) ? 'pointer' : 'grab'
-      else if (e.pointerType !== 'touch' && !walk.flying) pick.hover(pick.photo(x, y))
+      else if (e.pointerType !== 'touch' && !walk.flying)
+        pick.hover(pick.photo(x, y), Boolean(pick.hotspot(x, y)))
       return
     }
     if (!pressed.moved && Math.hypot(x - pressed.startX, y - pressed.startY) < 4) return
@@ -508,12 +562,13 @@ async function start() {
   })
   function release(e: PointerEvent) {
     if (pressed?.id !== e.pointerId) return
-    const { frame, moved } = pressed
+    const { frame, spot, moved } = pressed
     pressed = undefined
     if (editor.enabled) {
       editor.end(moved)
       if (!frame && !moved) editor.select()
     } else if (!moved && frame && e.type === 'pointerup') open(frame)
+    if (!moved && spot && e.type === 'pointerup') gramophoneClick()
     pick.hover()
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
   }
@@ -540,7 +595,13 @@ async function start() {
     { passive: false },
   )
   window.addEventListener('keydown', (e) => {
-    if (guide.open || document.querySelector('#shareDialog[open]') || e.ctrlKey || e.altKey || e.metaKey)
+    if (
+      guide.open ||
+      document.querySelector('#shareDialog[open], #audioDialog[open]') ||
+      e.ctrlKey ||
+      e.altKey ||
+      e.metaKey
+    )
       return
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
       if (e.key === 'Escape' || e.key === 'Enter') canvas.focus()
@@ -598,6 +659,11 @@ async function start() {
     }
     const traveling = walk.flying
     walk.update(dt)
+    // 播放音乐时转动留声机唱片，并持续重绘。
+    if (dt > 0 && gramophone.music.playing && room.gramophone) {
+      for (const record of room.gramophone.records) record.rotation.y += Math.min(dt, 0.1) * 4.2
+      dirty = true
+    }
     if (touring && !traveling && !walk.flying) {
       rest -= dt
       if (rest <= 0) {
@@ -648,6 +714,14 @@ async function start() {
     tunnel: Boolean(journey.view),
     progress: journey.view?.progress ?? 0,
     position: camera.position.toArray(),
+    music: gramophone.music.playing,
+    gramophone: Boolean(room.gramophone),
+    gramophoneAt: gramophoneFocus
+      ? (() => {
+          const pos = gramophoneFocus.clone().project(camera)
+          return { x: ((1 + pos.x) * innerWidth) / 2, y: ((1 - pos.y) * innerHeight) / 2 }
+        })()
+      : null,
     flying: walk.flying,
     preview: hasPreview(),
     titles: panels.filter((p) => room.root.getObjectByName('title_' + two(p.month))).length,

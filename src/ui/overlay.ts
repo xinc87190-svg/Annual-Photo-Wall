@@ -36,6 +36,7 @@ const paths = {
   trash: '<path d="M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18"/>',
   move: '<path d="M12 3v18M3 12h18M8.5 6.5 12 3l3.5 3.5M8.5 17.5 12 21l3.5-3.5M6.5 8.5 3 12l3.5 3.5M17.5 8.5 21 12l-3.5 3.5"/>',
+  note: '<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.6" cy="17.5" r="2.5"/><circle cx="16.6" cy="15.5" r="2.5"/>',
 }
 function icon(id: keyof typeof paths) {
   return (
@@ -119,6 +120,7 @@ export function interfaceHTML() {
       <div id="stickKnob">${icon('move')}</div>
     </div>
     <div class="corner">
+      <button id="music" class="dark round" title="播放/暂停音乐" aria-label="播放/暂停音乐" hidden>${icon('note')}</button>
       <button id="home" class="dark round" title="回到入口" aria-label="回到入口">${icon('home')}</button>
       <button id="fullscreen" class="dark round" title="切换全屏" aria-label="切换全屏">${icon('expand')}</button>
     </div>
@@ -132,7 +134,20 @@ export function interfaceHTML() {
       <dt>看图</dt><dd>点击照片，滚轮、双击或双指缩放，放大后可拖动。右侧能直接修改标题、写下故事。← → 翻页，Esc 返回。</dd>
       <dt>布展</dt><dd>开启编辑模式，把图片拖到展板，或点击「添加照片」放到当前月份。选中后可拖动、改形状或拉动角标调大小。解锁宽高比可独立调整宽和高。R 旋转，Delete 删除并保留空位。点「一键排版」按相框比例整理当前月或全馆，下一次调整前可撤销。</dd>
       <dt>隧道</dt><dd>用 W、S 或上下方向键、滚轮穿行，也可以按住底部箭头或打开自动前进。点击浮现的照片读故事。</dd>
+      <dt>留声机</dt><dd>入口后方新拓展了音乐角，摆着一台留声机。主人点击它可以添加、更换或移除背景音乐（MP3、WAV、M4A 等）；添加后每次进入展厅都会自动播放，发布到网站或分享离线展厅时也会一起带走。右下角的音符按钮（或访客点击留声机）可随时暂停或播放。</dd>
       <dt>保存</dt><dd>编辑时自动保存到当前浏览器。顶部「分享」直接生成离线 HTML 文件，发给朋友双击就能参观，不需要网址。编辑模式底部的「发布到网站」用于更新访客网址、生成链接和二维码。换设备前可打包照片备份。</dd></dl>
+    </dialog>
+    <dialog id="audioDialog" aria-labelledby="audioTitle">
+      <button class="round" id="audioClose" aria-label="关闭">${icon('close')}</button>
+      <h2 id="audioTitle">留声机</h2>
+      <p id="audioState">还没有添加音乐，这里静悄悄的。</p>
+      <p id="audioTip">选择一段音频（MP3、WAV、M4A、OGG、FLAC 等）。添加后每次进入展厅都会自动播放，发布到网站或分享离线展厅时也会一起带走。</p>
+      <div id="audioActions">
+        <button id="audioPlay" class="glass" hidden>播放</button>
+        <button id="audioPick">添加音乐</button>
+        <button id="audioRemove" class="glass" hidden>移除音乐</button>
+      </div>
+      <input id="audioFile" type="file" hidden accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.webm">
     </dialog>
   `
   setTour(false)
