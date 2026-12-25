@@ -18,6 +18,10 @@ export const viewerMarkup = `
     <div class="photo-spread">
       <section class="photo-page" aria-label="查看照片">
         <div id="print" autofocus tabindex="0" aria-label="双击或滚轮缩放照片，放大后拖动查看"></div>
+        <div id="motionBar" hidden>
+          <button type="button" id="motionToggle" aria-label="暂停动态照片">暂停</button>
+          <button type="button" id="motionSound" aria-label="开启动态照片声音">开启声音</button>
+        </div>
       </section>
       <section class="story-page" aria-label="照片手记">
         <div class="story-meta">
@@ -66,11 +70,22 @@ let frame: PhotoFrame | undefined
 let sequence = 0
 let tap: { point: Point; time: number } | undefined
 let touchStart: Point | undefined
+let motionUrl: string | undefined
+let motionVideo: HTMLVideoElement | undefined
+
+function media() {
+  return el('print').querySelector<HTMLCanvasElement | HTMLVideoElement>('canvas, video')
+}
+function mediaSize(node: HTMLCanvasElement | HTMLVideoElement) {
+  return node instanceof HTMLVideoElement
+    ? { width: node.videoWidth, height: node.videoHeight }
+    : { width: node.width, height: node.height }
+}
 
 // 位移用预览区内的 CSS 像素表示。到达图像边缘就停止，避免拖出空白。
 function draw() {
   const viewport = el('print')
-  const image = viewport.querySelector('canvas')
+  const image = media()
   if (!image) return
   const maxX = Math.max(0, (image.offsetWidth * zoom - viewport.clientWidth) / 2)
   const maxY = Math.max(0, (image.offsetHeight * zoom - viewport.clientHeight) / 2)
@@ -86,12 +101,107 @@ function draw() {
 
 function fit() {
   const viewport = el('print')
-  const image = viewport.querySelector('canvas')
+  const image = media()
   if (!image || !viewport.clientWidth || !viewport.clientHeight) return
-  const k = Math.min(viewport.clientWidth / image.width, viewport.clientHeight / image.height)
-  image.style.width = image.width * k + 'px'
-  image.style.height = image.height * k + 'px'
+  const { width, height } = mediaSize(image)
+  if (!width || !height) return
+  const k = Math.min(viewport.clientWidth / width, viewport.clientHeight / height)
+  image.style.width = width * k + 'px'
+  image.style.height = height * k + 'px'
   draw()
+}
+
+function paintMotion() {
+  const bar = document.getElementById('motionBar')
+  if (!bar || !motionVideo) return
+  const toggle = el<HTMLButtonElement>('motionToggle')
+  const sound = el<HTMLButtonElement>('motionSound')
+  let label = '暂停'
+  let aria = '暂停动态照片'
+  if (motionVideo.ended) {
+    label = '再播一次'
+    aria = '再播放一次动态照片'
+  } else if (motionVideo.paused) {
+    label = '继续'
+    aria = '继续播放动态照片'
+  }
+  toggle.textContent = label
+  toggle.setAttribute('aria-label', aria)
+  sound.textContent = motionVideo.muted ? '开启声音' : '关闭声音'
+  sound.setAttribute('aria-label', motionVideo.muted ? '开启动态照片声音' : '关闭动态照片声音')
+}
+
+function clearMotion() {
+  const video = motionVideo
+  motionVideo = undefined
+  if (video) {
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  }
+  if (motionUrl) URL.revokeObjectURL(motionUrl)
+  motionUrl = undefined
+  const bar = document.getElementById('motionBar')
+  if (bar) bar.hidden = true
+}
+
+// 动态照片：用视频替换大图中的静态封面。播放失败时保持静态图，不打断参观。
+export function showMotion(target: PhotoFrame, blob: Blob, type: string) {
+  clearMotion()
+  if (frame !== target) return Promise.reject(Error('照片已切换'))
+  const url = URL.createObjectURL(new Blob([blob], { type: type || blob.type || 'video/mp4' }))
+  const video = document.createElement('video')
+  video.loop = false
+  video.muted = true
+  video.playsInline = true
+  video.setAttribute('playsinline', '')
+  video.preload = 'auto'
+  video.disablePictureInPicture = true
+  video.src = url
+  return new Promise<void>((resolve, reject) => {
+    let settled = false
+    const timer = window.setTimeout(() => finish(Error('动态照片加载超时')), 20000)
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      video.onloadedmetadata = null
+      video.onerror = null
+    }
+    function finish(error?: Error) {
+      if (settled) return
+      settled = true
+      cleanup()
+      if (!error && (frame !== target || !video.videoWidth || !video.videoHeight))
+        error = Error('动态照片已失效')
+      if (error) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+        URL.revokeObjectURL(url)
+        reject(error)
+        return
+      }
+      motionUrl = url
+      motionVideo = video
+      clearGestures()
+      el('print').replaceChildren(video)
+      el<HTMLDialogElement>('viewer').style.setProperty(
+        '--aspect',
+        String(video.videoWidth / video.videoHeight),
+      )
+      fit()
+      const bar = el('motionBar')
+      bar.hidden = false
+      video.addEventListener('play', paintMotion)
+      video.addEventListener('pause', paintMotion)
+      video.addEventListener('ended', paintMotion)
+      paintMotion()
+      void video.play().catch(() => paintMotion())
+      resolve()
+    }
+    video.onloadedmetadata = () => finish()
+    video.onerror = () => finish(Error('无法播放这个动态照片视频'))
+    video.load()
+  })
 }
 
 function local(e: MouseEvent): Point {
@@ -197,6 +307,25 @@ export function initViewer(save: Save) {
     selection?.removeAllRanges()
     selection?.addRange(range)
   }
+  const toggleMotion = () => {
+    if (!motionVideo) return
+    if (motionVideo.ended) {
+      motionVideo.currentTime = 0
+      void motionVideo.play().catch(() => paintMotion())
+    } else if (motionVideo.paused) void motionVideo.play().catch(() => paintMotion())
+    else motionVideo.pause()
+  }
+  el('motionToggle').onclick = (e) => {
+    e.stopPropagation()
+    toggleMotion()
+  }
+  el('motionSound').onclick = (e) => {
+    e.stopPropagation()
+    if (!motionVideo) return
+    motionVideo.muted = !motionVideo.muted
+    if (!motionVideo.muted && motionVideo.paused) void motionVideo.play().catch(() => {})
+    paintMotion()
+  }
   el('viewer').addEventListener('keydown', (e) => {
     if (e.target === title || e.target === body) {
       if (e.key !== 'Escape' || e.isComposing) e.stopPropagation()
@@ -207,6 +336,11 @@ export function initViewer(save: Save) {
       return
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.key === ' ' && motionVideo && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault()
+      toggleMotion()
+      return
+    }
     if (e.key === '+' || e.key === '=') magnify(zoom * 1.25)
     else if (e.key === '-') magnify(zoom / 1.25)
     else if (e.key === '0') magnify(1)
@@ -247,6 +381,7 @@ export function initViewer(save: Save) {
 }
 
 export function displayPhoto(f: PhotoFrame, frames: PhotoFrame[]) {
+  clearMotion()
   clearGestures()
   frame = f
   sequence++
@@ -270,13 +405,14 @@ export function displayPhoto(f: PhotoFrame, frames: PhotoFrame[]) {
 }
 
 export function upgradePhoto(image: HTMLCanvasElement) {
-  if (!frame) return
+  if (!frame || motionVideo) return
   el('print').replaceChildren(image)
   fit()
 }
 
 export function releaseViewer() {
   sequence++
+  clearMotion()
   frame = undefined
   clearGestures()
   el('print').replaceChildren()

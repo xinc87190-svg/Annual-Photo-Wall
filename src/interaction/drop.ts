@@ -48,7 +48,7 @@ export function bindDrop(
     if (!e.dataTransfer) return
     if (!active()) return notify('请先开启编辑模式')
     const target = pick.board(e.clientX, e.clientY)
-    if (!target) return notify('请将图片拖到展板上')
+    if (!target) return notify('请将照片或视频拖到展板上')
     accept(Array.from(e.dataTransfer.files), target)
   })
   return () => preview.parent !== null

@@ -116,7 +116,7 @@ export function bindImport({
         await album.saveAudio(batch.audio.blob, batch.audio.name, batch.audio.type)
         refreshMusic?.()
       }
-      for (const [index, { data, file }] of batch.items.entries()) {
+      for (const [index, { data, file, motion }] of batch.items.entries()) {
         try {
           if (batch.items.length > 4 && index % 6 === 0)
             notice('正在导入 ' + (index + 1) + ' / ' + batch.items.length)
@@ -127,7 +127,7 @@ export function bindImport({
             old.reshape(data.shape ?? 'natural', data.ratio)
             Object.assign(old.data, data)
             if (data.placement) old.place(data.placement)
-            if (!(await album.save(old.data))) unsaved = true
+            if (!(await album.save(old.data, undefined, [], motion))) unsaved = true
             updated++
           } else if (file) {
             const image = await decode(file, edge)
@@ -141,7 +141,7 @@ export function bindImport({
             }
             last = f
             known.set(data.id, f)
-            if (!(await album.save(data, file))) unsaved = true
+            if (!(await album.save(data, file, [], motion))) unsaved = true
             added++
           } else {
             invalid++
@@ -163,9 +163,19 @@ export function bindImport({
       invalidate()
       refreshToggle()
       const status = []
-      if (added) status.push('已导入 ' + added + ' 张照片')
+      const moving = batch.items.filter((item) => item.motion).length
+      if (added) status.push('已导入 ' + added + ' 张照片' + (moving ? '（含 ' + moving + ' 张动态照片）' : ''))
       if (updated) status.push('恢复 ' + updated + ' 项配置')
-      if (invalid) status.push(invalid + ' 项无法读取或缺少原图')
+      if (invalid) {
+        const details = batch.problems
+          .slice(0, 2)
+          .map((text) => (text.length > 60 ? text.slice(0, 59) + '…' : text))
+        status.push(
+          invalid +
+            ' 项无法读取或缺少原图' +
+            (details.length ? '（' + details.join('；') + (batch.problems.length > 2 ? ' 等' : '') + '）' : ''),
+        )
+      }
       if (unsaved) status.push('本机存储不足，请及时打包备份')
       notice(status.join('，') || '没有可导入的照片，请同时选择配置和原图')
     } catch {

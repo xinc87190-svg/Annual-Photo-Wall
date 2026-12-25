@@ -12,6 +12,7 @@ const COOKIE = 'gallery_admin'
 const SESSION_SECONDS = 30 * 24 * 60 * 60
 const MAX_BODY = 8 * 1024 * 1024
 const MAX_AUDIO = 30 * 1024 * 1024
+const MAX_MOTION = 200 * 1024 * 1024
 const baseHeaders = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
@@ -320,8 +321,17 @@ export function createGalleryServer({
     const body = await readBody(req, MAX_AUDIO)
     return json(res, await gallery.saveAudio(new Uint8Array(body)))
   }
+  async function uploadMotion(req, res) {
+    const body = await readBody(req, MAX_MOTION)
+    return json(res, await gallery.saveMotion(new Uint8Array(body)))
+  }
   async function sendAudio(req, res, name) {
-    const result = await gallery.audioFile(name)
+    return sendMedia(req, res, await gallery.audioFile(name))
+  }
+  async function sendMotion(req, res, name) {
+    return sendMedia(req, res, await gallery.motionFile(name))
+  }
+  async function sendMedia(req, res, result) {
     if (!result) return plain(res, 404, '找不到此内容')
     const bytes = Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength)
     const headers = { ...baseHeaders, 'content-type': result.type, 'accept-ranges': 'bytes' }
@@ -400,6 +410,7 @@ export function createGalleryServer({
         return res.end(bytes)
       }
       if (path.startsWith('/api/audio/')) return sendAudio(req, res, path.slice('/api/audio/'.length))
+      if (path.startsWith('/api/motion/')) return sendMotion(req, res, path.slice('/api/motion/'.length))
       return plain(res, 404, '找不到此内容')
     }
 
@@ -414,6 +425,7 @@ export function createGalleryServer({
     if (method !== 'PUT') return plain(res, 405, '方法不支持')
     if (path === '/api/image') return uploadImage(req, res)
     if (path === '/api/audio') return uploadAudio(req, res)
+    if (path === '/api/motion') return uploadMotion(req, res)
     if (path === '/api/gallery') return publishManifest(req, res)
     return plain(res, 404, '找不到此内容')
   }

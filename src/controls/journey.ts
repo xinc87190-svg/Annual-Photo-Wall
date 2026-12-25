@@ -47,8 +47,11 @@ export class Journey {
     this.stop()
     document.body.classList.toggle('journey', on)
     for (const id of ['return', 'journey', 'yearline']) el(id).hidden = !on
-    el('brand').querySelector('em')!.textContent = on ? '时空隧道' : String(new Date().getFullYear())
-    el('brand').title = on ? '返回展厅' : '回到展厅入口'
+    const brand = el('brand')
+    const label = on ? '时空隧道' : new Date().getFullYear() + '年度回忆'
+    brand.querySelector('b')!.textContent = label
+    brand.setAttribute('aria-label', on ? '返回展厅' : label + '，回到展厅入口')
+    brand.title = on ? '返回展厅' : '回到展厅入口'
     monthIndex(0)
     el('scene').style.cursor = 'grab'
     el('scene').focus()

@@ -23,7 +23,7 @@ import { Journey } from './controls/journey'
 import { Gramophone } from './audio/gramophone'
 import { bindStick } from './ui/stick'
 import { bindSizing } from './ui/sizing'
-import { displayPhoto, initViewer, releaseViewer, upgradePhoto } from './ui/viewer'
+import { displayPhoto, initViewer, releaseViewer, showMotion, upgradePhoto } from './ui/viewer'
 import { Album } from './storage/db'
 import {
   el,
@@ -61,6 +61,7 @@ interface Check {
     width: number
     height: number
     story: string
+    motion: boolean
   }[]
 }
 declare global {
@@ -130,6 +131,16 @@ async function start() {
   }
   function original(d: Entry) {
     return visitor ? exhibition.picture(d.file) : d.local ? album.file(d.id) : sourceFile(d.file)
+  }
+  function motion(d: Entry) {
+    if (!d.motion) return Promise.reject<Blob>(Error('这不是动态照片'))
+    if (visitor) return exhibition.motion(d.motion.file)
+    if (d.local)
+      return album.motion(d.id).then((blob) => {
+        if (!blob) throw Error('动态照片视频已丢失')
+        return blob
+      })
+    return Promise.reject<Blob>(Error('动态照片视频不在本机'))
   }
   let failed = 0,
     firstFailed = ''
@@ -207,7 +218,7 @@ async function start() {
     el('edit').setAttribute('aria-pressed', String(enabled))
     el('toolbox').hidden = !enabled
     el('hints').hidden = enabled
-    if (enabled) notice('拖入图片挂上展板，点击相框编辑')
+    if (enabled) notice('拖入照片或视频挂上展板，点击相框编辑')
   }
   function visit(m: number) {
     if (journey.view) return journey.jump(m)
@@ -248,13 +259,23 @@ async function start() {
     const show = () => {
       displayPhoto(f, walls[f.data.month - 1].frames)
       if (!f.data.demo) {
+        const clip = f.data.motion
+        if (clip) {
+          void motion(f.data)
+            .then((blob) => showMotion(f, blob, clip.type))
+            .catch(() => {
+              if (viewed === f && viewer().open) notice('动态照片视频读取失败，先显示静态照片')
+            })
+        }
         // 常驻内存只保留墙面缩略图，查看时再解码最长边 1600px 的版本。
         void Promise.resolve(original(f.data))
           .then((blob) => decode(blob))
           .then((image) => {
             if (viewed === f && viewer().open) upgradePhoto(image)
           })
-          .catch(() => notice('暂时只能查看缩略图'))
+          .catch(() => {
+            if (!clip) notice('暂时只能查看缩略图')
+          })
       }
     }
     if (journey.view) return show()
@@ -292,6 +313,7 @@ async function start() {
       interrupt()
     },
     failed,
+    motion,
   )
   const gramophone = new Gramophone(album, !visitor)
   function reloadMusic() {
@@ -462,44 +484,37 @@ async function start() {
     if (button.disabled) return
     button.disabled = true
     try {
-      // 优先弹出系统「另存为」窗口，由自己选保存位置；浏览器不支持时退回普通下载。
-      type SaveHandle = { createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }> }
+      // 优先弹出系统「另存为」窗口，由自己选保存位置；浏览器不支持或写入被拒绝时退回普通下载。
+      type SaveStream = {
+        write(data: Blob): Promise<void>
+        close(): Promise<void>
+        abort?(): Promise<void>
+      }
+      type SaveHandle = { createWritable(): Promise<SaveStream> }
       type SavePicker = (options: {
         suggestedName?: string
         types?: { description?: string; accept: Record<string, string[]> }[]
       }) => Promise<SaveHandle>
       const picker = (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker
-      let handle: SaveHandle | undefined
+      let stream: SaveStream | undefined
       if (typeof picker === 'function') {
         try {
-          handle = await picker.call(window, {
+          const handle = await picker.call(window, {
             suggestedName: '年度回忆-离线展厅.html',
             types: [{ description: '年度回忆离线展厅', accept: { 'text/html': ['.html'] } }],
           })
+          // 必须在用户手势仍然有效时立即创建写入流：打包离线展厅可能耗时数秒，
+          // 打包完再调用 createWritable 会被浏览器以「不在允许的上下文」拒绝。
+          stream = await handle.createWritable()
         } catch (error) {
           if (error instanceof DOMException && error.name === 'AbortError') {
             notice('已取消分享')
             return
           }
-          handle = undefined
+          stream = undefined
         }
       }
-      const audio = (await album.audio()) ?? null
-      const file = await buildOfflineGallery(
-        frames(),
-        original,
-        (done, total) => {
-          notice(total ? '正在打包离线展厅 ' + done + ' / ' + total : '正在打包离线展厅…')
-        },
-        audio,
-      )
-      const size = Math.max(0.1, Math.round((file.size / 1048576) * 10) / 10)
-      if (handle) {
-        const writable = await handle.createWritable()
-        await writable.write(file)
-        await writable.close()
-        notice('已保存 年度回忆-离线展厅.html（' + size + ' MB）到所选位置，发给朋友双击打开即可')
-      } else {
+      const saveDownload = (file: Blob, message: string) => {
         const url = URL.createObjectURL(file)
         const anchor = document.createElement('a')
         anchor.href = url
@@ -509,10 +524,47 @@ async function start() {
         anchor.click()
         anchor.remove()
         window.setTimeout(() => URL.revokeObjectURL(url), 120000)
-        notice('已开始下载 年度回忆-离线展厅.html（' + size + ' MB），发给朋友双击打开即可')
+        notice(message)
       }
+      let file: Blob
+      try {
+        const audio = (await album.audio()) ?? null
+        file = await buildOfflineGallery(
+          frames(),
+          original,
+          (done, total) => {
+            notice(total ? '正在打包离线展厅 ' + done + ' / ' + total : '正在打包离线展厅…')
+          },
+          audio,
+          motion,
+        )
+      } catch (error) {
+        if (stream?.abort) await stream.abort().catch(() => {})
+        throw error
+      }
+      const size = Math.max(0.1, Math.round((file.size / 1048576) * 10) / 10)
+      if (stream) {
+        try {
+          await stream.write(file)
+          await stream.close()
+          notice('已保存 年度回忆-离线展厅.html（' + size + ' MB）到所选位置，发给朋友双击打开即可')
+          return
+        } catch {
+          if (stream.abort) await stream.abort().catch(() => {})
+          saveDownload(
+            file,
+            '无法写入所选位置，已改为下载 年度回忆-离线展厅.html（' + size + ' MB），发给朋友双击打开即可',
+          )
+          return
+        }
+      }
+      saveDownload(
+        file,
+        '已开始下载 年度回忆-离线展厅.html（' + size + ' MB），发给朋友双击打开即可',
+      )
     } catch (error) {
-      notice(error instanceof Error ? error.message : '导出失败，请检查浏览器存储空间')
+      const message = error instanceof Error ? error.message : ''
+      notice(/[\u4e00-\u9fff]/.test(message) ? message : '导出失败，请检查浏览器存储空间后重试')
     } finally {
       button.disabled = false
     }
@@ -734,6 +786,7 @@ async function start() {
         caption,
         story: f.data.story ?? '',
         shape: f.shape,
+        motion: Boolean(f.data.motion),
         width: f.pose.width,
         height: f.pose.width / f.aspect,
         x: ((1 + pos.x) * innerWidth) / 2,

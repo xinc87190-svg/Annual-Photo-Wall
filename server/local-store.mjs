@@ -24,7 +24,20 @@ export function createLocalStore(dir) {
     // 先写临时文件再改名，避免中途断电留下半截清单。
     const temp = file + '.' + randomBytes(6).toString('hex') + '.tmp'
     await writeFile(temp, bytes)
-    await rename(temp, file)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, file)
+        return
+      } catch (error) {
+        // Windows 下相同内容并发上传时，多个临时文件替换同一目标会短暂返回 EPERM/EBUSY。
+        if (attempt < 6 && ['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) {
+          await new Promise((done) => setTimeout(done, 25 * (attempt + 1)))
+          continue
+        }
+        await unlink(temp).catch(() => {})
+        throw error
+      }
+    }
   }
   async function remove(key) {
     try {

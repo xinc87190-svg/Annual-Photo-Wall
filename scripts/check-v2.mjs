@@ -279,6 +279,11 @@ async function storyTest(photo) {
 try {
   await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 90000 })
   await ready()
+  assert.equal(
+    await el('#brand b').innerText(),
+    new Date().getFullYear() + '年度回忆',
+    '左上角标题应显示当前年份 + 年度回忆',
+  )
   await tunnelTest()
   const january = await month(1)
   const files = [await fixture(january[7], '06-海风.png'), await fixture(january[3], '07-湖上有风.png')]

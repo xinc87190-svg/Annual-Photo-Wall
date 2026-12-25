@@ -2,6 +2,7 @@ import {
   BoxGeometry,
   type BufferGeometry,
   CanvasTexture,
+  CircleGeometry,
   ExtrudeGeometry,
   Group,
   Mesh,
@@ -101,6 +102,37 @@ function paper(kind: Contour, x: number, y: number, w: number, h: number) {
   return p
 }
 
+// 动态照片角标：所有相框共用同一份圆形播放徽章。
+let badgeGeometry: CircleGeometry | undefined
+let badgeMaterial: MeshBasicMaterial | undefined
+function badge() {
+  if (!badgeGeometry) {
+    badgeGeometry = new CircleGeometry(0.5, 32)
+    const ctx = surface(128, 128)
+    ctx.beginPath()
+    ctx.arc(64, 64, 58, 0, Math.PI * 2)
+    ctx.fillStyle = 'rgba(28,20,14,.8)'
+    ctx.fill()
+    ctx.lineWidth = 5
+    ctx.strokeStyle = 'rgba(255,244,224,.92)'
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(52, 40)
+    ctx.lineTo(92, 64)
+    ctx.lineTo(52, 88)
+    ctx.closePath()
+    ctx.fillStyle = '#fff4e0'
+    ctx.fill()
+    badgeMaterial = new MeshBasicMaterial({
+      map: texture(ctx.canvas),
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  }
+  return { geometry: badgeGeometry, material: badgeMaterial! }
+}
+
 // 最多四张共享的低分辨率阴影，缩放和移动不会创建新阴影纹理。
 const shadows = new Map<Contour, CanvasTexture>()
 function shade(kind: Contour) {
@@ -196,6 +228,7 @@ export class PhotoFrame {
   readonly body: Mesh<BufferGeometry, MeshBasicMaterial>
   private readonly shade: Mesh<PlaneGeometry, MeshBasicMaterial>
   private readonly outline: Mesh<BufferGeometry, MeshBasicMaterial>
+  private readonly badge?: Mesh<CircleGeometry, MeshBasicMaterial>
   pose: Placement = { x: 0, y: 0, width: 0.5, rotation: 0 }
   get style(): Style {
     return this.data.style ?? 'white'
@@ -237,6 +270,11 @@ export class PhotoFrame {
     )
     this.outline.visible = false
     this.group.add(this.shade, this.body, this.outline)
+    if (data.motion) {
+      const art = badge()
+      this.badge = new Mesh(art.geometry, art.material)
+      this.group.add(this.badge)
+    }
   }
   place(p: Placement, manual = false) {
     this.pose = this.panel.fit(p, this.aspect, manual)
@@ -250,12 +288,19 @@ export class PhotoFrame {
     this.shade.position.set(0.004, -0.012, -0.018)
     this.outline.scale.set(w + 0.024, h + 0.024, 1)
     this.outline.position.z = -0.001
+    if (this.badge) {
+      const size = Math.min(0.07, Math.max(0.05, Math.min(w, h) * 0.24))
+      this.badge.scale.setScalar(size)
+      this.badge.position.set(w / 2 - size * 0.66, -h / 2 + size * 0.66, (this.style === 'instant' ? 0.005 : 0.016) / 2 + 0.0012)
+    }
     this.group.updateMatrixWorld()
   }
   highlight(visible: boolean, selected = false) {
     this.outline.visible = visible
     this.outline.material.color.set(selected ? 0xff984b : 0xffda91)
     this.body.material.color.set(visible ? 0xffffff : 0xfff9f1)
+    // 选中编辑时右下角是缩放把手，先隐藏播放角标避免叠在一起。
+    if (this.badge) this.badge.visible = !selected
   }
   restyle(style: Style) {
     if (this.style === style) return

@@ -44,13 +44,15 @@ export class Album {
   get persistent() {
     return Boolean(this.db)
   }
-  useMemory(images: Map<string, Blob>) {
+  useMemory(images: Map<string, Blob>, motions?: Map<string, Blob>) {
     this.db?.close()
     this.db = undefined
     this.files = images
+    this.motionFiles = new Map(motions ?? [])
   }
   private db?: IDBDatabase
   private files = new Map<string, Blob>()
+  private motionFiles = new Map<string, Blob>()
   private memoryAudio?: AudioTrack
   constructor(private warn: (text: string) => void) {}
   async load(defaults: Entry[]): Promise<Entry[]> {
@@ -107,6 +109,7 @@ export class Album {
     version: string,
     initialize = false,
     audio?: AudioTrack | null,
+    motions?: Map<string, Blob>,
   ) {
     if (!this.db) throw Error('浏览器存储不可用')
     const tx = this.db.transaction(['photos', 'files'], 'readwrite')
@@ -128,6 +131,8 @@ export class Album {
       store.put(p)
       const blob = images.get(p.id)
       if (blob) files.put(blob, p.id)
+      const clip = motions?.get(p.id)
+      if (clip && p.motion) files.put(clip, 'motion:' + p.id)
     }
     if (audio) {
       files.put(audio.blob, 'audio:track')
@@ -138,6 +143,7 @@ export class Album {
     this.version = version
     this.stored = true
     this.files.clear()
+    this.motionFiles = new Map(motions ?? [])
     this.memoryAudio = audio ?? undefined
   }
   async audio(): Promise<AudioTrack | undefined> {
@@ -195,9 +201,26 @@ export class Album {
     if (!(blob instanceof Blob)) throw Error('照片已丢失')
     return blob
   }
-  async save(p: Entry, blob?: Blob, neighbors: Entry[] = []) {
+  async motion(id: string): Promise<Blob | undefined> {
+    const cached = this.motionFiles.get(id)
+    if (cached) return cached
+    if (!this.db) return undefined
+    try {
+      const blob = await bounded(
+        read(this.db.transaction('files').objectStore('files').get('motion:' + id)),
+      )
+      return blob instanceof Blob ? blob : undefined
+    } catch {
+      return undefined
+    }
+  }
+  async save(p: Entry, blob?: Blob, neighbors: Entry[] = [], motion?: Blob) {
     if (blob) this.files.set(p.id, blob)
-    if (p.deleted) this.files.delete(p.id)
+    if (motion) this.motionFiles.set(p.id, motion)
+    if (p.deleted) {
+      this.files.delete(p.id)
+      this.motionFiles.delete(p.id)
+    }
     try {
       if (!this.db) throw Error()
       const tx = this.db.transaction(['photos', 'files'], 'readwrite')
@@ -208,12 +231,15 @@ export class Album {
       if (p.deleted && p.local) {
         photos.delete(p.id)
         files.delete(p.id)
+        files.delete('motion:' + p.id)
       } else {
         photos.put(p)
         if (blob) files.put(blob, p.id)
+        if (motion) files.put(motion, 'motion:' + p.id)
       }
       await done(tx)
       if (blob) this.files.delete(p.id)
+      if (motion) this.motionFiles.delete(p.id)
       return true
     } catch {
       this.warn('未能保存到浏览器，请导出备份并检查可用空间')
@@ -260,6 +286,10 @@ export class Album {
       for (const p of records)
         if (p.local && p.path) {
           content[p.path] = new Uint8Array(await (await this.file(p.id)).arrayBuffer())
+          if (p.motion) {
+            const clip = await this.motion(p.id)
+            if (clip) content['motion/' + p.motion.file] = new Uint8Array(await clip.arrayBuffer())
+          }
         }
       if (track) content['audio/track.' + ext] = new Uint8Array(await track.blob.arrayBuffer())
     }

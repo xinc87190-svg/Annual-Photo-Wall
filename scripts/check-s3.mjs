@@ -106,6 +106,33 @@ try {
     status: 400,
   })
 
+  // 动态照片视频：按文件头识别 MP4 / WebM，非法内容被拒绝。
+  const mp4 = new Uint8Array(64)
+  mp4.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d], 0)
+  const clip = await gallery.saveMotion(mp4)
+  assert.match(clip.file, /^[a-f0-9]{64}\.mp4$/)
+  assert.equal(clip.type, 'video/mp4')
+  assert.ok(objects.has('motion/' + clip.file), '动态视频未写入对象存储')
+  const webm = new Uint8Array(64)
+  webm.set([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01], 0)
+  webm.set(Buffer.from('webm'), 24)
+  const webmClip = await gallery.saveMotion(webm)
+  assert.match(webmClip.file, /^[a-f0-9]{64}\.webm$/)
+  assert.equal(webmClip.type, 'video/webm')
+  const mkv = new Uint8Array(128)
+  mkv.set([0x1a, 0x45, 0xdf, 0xa3], 0)
+  mkv.set(Buffer.from('matroska'), 24)
+  const mkvClip = await gallery.saveMotion(mkv)
+  assert.match(mkvClip.file, /^[a-f0-9]{64}\.mkv$/)
+  assert.equal(mkvClip.type, 'video/x-matroska')
+  const threeGp = new Uint8Array(64)
+  threeGp.set([0, 0, 0, 32, 0x66, 0x74, 0x79, 0x70], 0)
+  threeGp.set(Buffer.from('3gp6'), 8)
+  const threeGpClip = await gallery.saveMotion(threeGp)
+  assert.match(threeGpClip.file, /^[a-f0-9]{64}\.3gp$/)
+  assert.equal(threeGpClip.type, 'video/3gpp')
+  await assert.rejects(() => gallery.saveMotion(new Uint8Array(32).fill(1)), { status: 400 })
+
   const record = {
     month: 6,
     caption: 'S3 六月',
@@ -115,6 +142,7 @@ try {
     style: 'white',
     placement: { x: 0.1, y: 0, rotation: 0, width: 0.6 },
     file,
+    motion: clip,
   }
   const audio = { file: saved.file, name: '夜曲', type: 'audio/wav' }
   const published = await gallery.publish({ version: '', photos: [record], audio })
@@ -123,6 +151,7 @@ try {
   assert.equal(snapshot.version, published.version)
   assert.equal(snapshot.photos.length, 1)
   assert.equal(snapshot.photos[0].id, 'print:0')
+  assert.deepEqual(snapshot.photos[0].motion, clip)
   assert.deepEqual(snapshot.audio, audio)
   assert.deepEqual(await gallery.image(file), jpeg)
   assert.equal(await gallery.image('f'.repeat(64) + '.jpg'), null)
@@ -130,28 +159,50 @@ try {
   assert.deepEqual(new Uint8Array(audioResult.bytes), wav)
   assert.equal(audioResult.type, 'audio/wav')
   assert.equal(await gallery.audioFile('e'.repeat(64) + '.wav'), null)
+  const motionResult = await gallery.motionFile(clip.file)
+  assert.deepEqual(new Uint8Array(motionResult.bytes), mp4)
+  assert.equal(motionResult.type, 'video/mp4')
+  assert.equal(await gallery.motionFile(webmClip.file), null, '未被清单引用的视频不应可读')
+  assert.equal(await gallery.motionFile('e'.repeat(64) + '.mp4'), null)
 
   await assert.rejects(() => gallery.publish({ version: '', photos: [] }), { status: 409 })
-  // 移除音乐：旧音频从对象存储清理，照片保留。
+  // 清单引用非法视频路径时整次发布被拒绝。
+  await assert.rejects(
+    () =>
+      gallery.publish({
+        version: published.version,
+        photos: [{ ...record, motion: { file: '../secret.mp4', type: 'video/mp4' } }],
+        audio,
+      }),
+    { status: 400 },
+  )
+  // 移除音乐：旧音频从对象存储清理，照片与动态视频保留。
   const removed = await gallery.publish({ version: published.version, photos: [record], audio: null })
   assert.equal((await gallery.snapshot()).audio, null)
   assert.equal(await gallery.audioFile(saved.file), null)
   await new Promise((done) => setTimeout(done, 80))
   assert.equal(objects.has('audio/' + saved.file), false, '下线音频未从对象存储删除')
   assert.ok(objects.has('images/' + file))
-  // 删除照片：图片与清单更新。
-  await gallery.publish({ version: removed.version, photos: [], audio: null })
+  assert.ok(objects.has('motion/' + clip.file))
+  // 删除照片：图片、动态视频与清单更新。
+  const cleared = await gallery.publish({ version: removed.version, photos: [], audio: null })
+  assert.equal(cleared.version.length, 24)
   assert.equal(await gallery.image(file), null)
+  assert.equal(await gallery.motionFile(clip.file), null)
   await new Promise((done) => setTimeout(done, 80))
   assert.equal(objects.has('images/' + file), false, '下线照片未从对象存储删除')
+  assert.equal(objects.has('motion/' + clip.file), false, '下线的动态视频未从对象存储删除')
 
   const putImage = seen.find((item) => item.method === 'PUT' && item.path.includes('/images/'))
   assert.equal(putImage.path, '/my-bucket/annual-memories/images/' + file)
   assert.equal(putImage.contentType, 'image/jpeg')
+  const putMotion = seen.find((item) => item.method === 'PUT' && item.path.includes('/motion/'))
+  assert.equal(putMotion.path, '/my-bucket/annual-memories/motion/' + clip.file)
+  assert.equal(putMotion.contentType, 'video/mp4')
   const putManifest = seen.find((item) => item.method === 'PUT' && item.path.endsWith('/manifest.json'))
   assert.equal(putManifest.contentType, 'application/json')
   assert.deepEqual(problems, [])
-  console.log('S3 兼容存储的路径风格请求、图片与音频读写、发布、版本冲突与下线清理通过')
+  console.log('S3 兼容存储的路径风格请求、图片/音频/动态视频读写、发布、版本冲突与下线清理通过')
 } finally {
   fake.close()
 }

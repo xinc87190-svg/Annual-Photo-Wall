@@ -22,6 +22,21 @@ export interface Photo {
   date: string
   demo?: number
 }
+// 动态照片 = 静态画面（相框与故事页封面）+ 一段短视频（点击大图后播放）。
+export interface Motion {
+  file: string
+  type: string
+}
+export function motionExt(type: string, file = '') {
+  const ext = file.split('.').pop()?.toLowerCase() ?? ''
+  if (['mp4', 'mov', 'webm', 'mkv', '3gp'].includes(ext)) return ext
+  if (ext === 'm4v') return 'mp4'
+  if (/webm/i.test(type)) return 'webm'
+  if (/quicktime/i.test(type)) return 'mov'
+  if (/matroska/i.test(type)) return 'mkv'
+  if (/3gpp/i.test(type)) return '3gp'
+  return 'mp4'
+}
 export interface Placement {
   x: number
   y: number
@@ -37,6 +52,7 @@ export interface Entry extends Photo {
   style?: Style
   deleted?: boolean
   local?: boolean
+  motion?: Motion
 }
 
 // 可以在这里给文件补充标题和日期，或指定没有月份前缀的文件。

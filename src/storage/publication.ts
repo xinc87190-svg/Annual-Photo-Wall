@@ -1,6 +1,6 @@
 import './publication.css'
 import qrcode from 'qrcode-generator'
-import { decode, two, type Entry } from '../data/photos'
+import { decode, motionExt, two, type Entry } from '../data/photos'
 import { parseRecord, readBatch } from '../data/import'
 import type { PhotoFrame } from '../scene/photoFrame'
 import { el } from '../ui/overlay'
@@ -32,6 +32,7 @@ type OfflinePack = {
   version: string
   photos: Entry[] | null
   images: Record<string, string>
+  motions?: Record<string, { type: string; data: string }>
   audio?: { name: string; type: string; data: string } | null
 }
 let offlinePack: OfflinePack | undefined
@@ -108,7 +109,12 @@ type Display = {
   publishedAt?: string
   audio?: { file: string; name: string; type: string } | null
 }
-type Draft = { photos: Entry[]; images: Map<string, Blob>; audio?: AudioTrack | null }
+type Draft = {
+  photos: Entry[]
+  images: Map<string, Blob>
+  motions?: Map<string, Blob>
+  audio?: AudioTrack | null
+}
 const status = (message: string) => {
   el('publishStatus').textContent = message
 }
@@ -217,6 +223,7 @@ const dialogHTML = `<dialog id="shareDialog" aria-labelledby="shareTitle">
 export class Exhibition {
   private base?: string
   private previews = new Map<string, Promise<Blob>>()
+  private motionClips = new Map<string, Promise<Blob>>()
   constructor(private album: Album) {}
   picture(file: string) {
     const cached = this.previews.get(file)
@@ -232,6 +239,23 @@ export class Exhibition {
         })
     this.previews.set(file, request)
     void request.catch(() => this.previews.delete(file))
+    return request
+  }
+  // 动态照片的短视频：离线包内嵌数据，或在线展厅按需下载。
+  motion(file: string) {
+    const cached = this.motionClips.get(file)
+    if (cached) return cached
+    const packed = readOfflinePack()?.motions?.[file]
+    const request = packed
+      ? Promise.resolve().then(() => packBlob(packed.data, packed.type || 'video/mp4'))
+      : fetch('/api/motion/' + encodeURIComponent(file), {
+          signal: AbortSignal.timeout(60000),
+        }).then(async (r) => {
+          if (!r.ok) throw Error('无法读取动态照片')
+          return r.blob()
+        })
+    this.motionClips.set(file, request)
+    void request.catch(() => this.motionClips.delete(file))
     return request
   }
   private offline = false
@@ -303,6 +327,7 @@ export class Exhibition {
     }
 
     const images = new Map<string, Blob>()
+    const motions = new Map<string, Blob>()
     const published = live.photos
     const photos = published.map((p, i) =>
       p.demo
@@ -322,6 +347,13 @@ export class Exhibition {
       } catch {
         this.incomplete = true
       }
+      if (p.motion && published[i].motion) {
+        try {
+          motions.set(p.id, await this.motion(published[i].motion.file))
+        } catch {
+          this.incomplete = true
+        }
+      }
     })
     let publishedAudio: AudioTrack | null = null
     if (live.audio) {
@@ -336,16 +368,17 @@ export class Exhibition {
       }
     }
     this.previews.clear()
+    this.motionClips.clear()
     // Show every available photo even if one download or the local cache transaction fails.
     if (this.album.persistent && !this.incomplete) {
       try {
-        await this.album.replace(defaults, photos, images, live.version, true, publishedAudio)
+        await this.album.replace(defaults, photos, images, live.version, true, publishedAudio, motions)
         return photos
       } catch {
         // Keep the server copy in memory. Do not erase a draft on a failed write.
       }
     }
-    this.album.useMemory(images)
+    this.album.useMemory(images, motions)
     return photos
   }
 
@@ -354,6 +387,7 @@ export class Exhibition {
     original: (d: Entry) => Promise<Blob> | Blob,
     stop: () => void,
     failed: number,
+    motionOf: (d: Entry) => Promise<Blob>,
   ) {
     if (online && (!this.album.persistent || failed)) {
       const warning = document.createElement('div')
@@ -568,10 +602,12 @@ export class Exhibition {
     }
     function count(photos: Entry[]) {
       const demos = photos.filter((p) => p.demo).length
+      const moving = photos.filter((p) => p.motion).length
       el('shareSummary').textContent =
         '共 ' +
         photos.length +
         ' 张' +
+        (moving ? '（含 ' + moving + ' 张动态照片）' : '') +
         (demos ? '，含 ' + demos + ' 张示例' : '') +
         ' · 知道网址的人都能查看'
     }
@@ -649,8 +685,12 @@ export class Exhibition {
         const { items, failed, audio } = await readBatch([zip], new Map(this.defaults().map((d) => [d.id, d])))
         if (failed || !items.length) throw Error()
         const images = new Map<string, Blob>()
-        for (const item of items) if (item.file) images.set(item.data.id, item.file)
-        await offer({ photos: items.map((i) => i.data), images, audio: audio ?? null })
+        const motions = new Map<string, Blob>()
+        for (const item of items) {
+          if (item.file) images.set(item.data.id, item.file)
+          if (item.motion && item.data.motion) motions.set(item.data.id, item.motion)
+        }
+        await offer({ photos: items.map((i) => i.data), images, motions, audio: audio ?? null })
       } catch {
         status('备份不完整，请重新打包上传。')
       } finally {
@@ -671,6 +711,8 @@ export class Exhibition {
           const incoming = e.data as Partial<Draft>
           if (!incoming || !Array.isArray(incoming.photos) || !(incoming.images instanceof Map)) return
           const images = new Map<string, Blob>()
+          const motions = new Map<string, Blob>()
+          const incomingMotions = incoming.motions instanceof Map ? incoming.motions : undefined
           const photos: Entry[] = []
           for (const raw of incoming.photos) {
             const entry = parseRecord(raw)
@@ -679,6 +721,11 @@ export class Exhibition {
             if (!entry.demo) {
               if (!(image instanceof Blob)) return
               images.set(entry.id, image)
+              if (entry.motion) {
+                const clip: unknown = incomingMotions?.get(entry.id)
+                if (!(clip instanceof Blob)) return
+                motions.set(entry.id, clip)
+              }
             }
             photos.push(entry)
           }
@@ -693,7 +740,7 @@ export class Exhibition {
               type: typeof candidate.type === 'string' ? candidate.type : '',
             }
           }
-          void offer({ photos, images, audio })
+          void offer({ photos, images, motions, audio })
         })
         from.postMessage('gallery:ready', '*')
       })
@@ -714,14 +761,24 @@ export class Exhibition {
           status('正在向管理页传送本地副本…')
           const photos = capture(frames())
           const images = new Map<string, Blob>()
+          const motions = new Map<string, Blob>()
           for (const p of photos)
             if (!p.demo) {
               images.set(p.id, await encode(await original(p)))
               p.local = true
               p.file = two(p.month) + '-' + crypto.randomUUID() + '.jpg'
+              if (p.motion) {
+                const clip = await motionOf(p)
+                const type = p.motion.type
+                p.motion = {
+                  file: 'motion-' + crypto.randomUUID() + '.' + motionExt(type, p.motion.file),
+                  type,
+                }
+                motions.set(p.id, clip)
+              }
             }
           const audio = (await this.album.audio()) ?? null
-          destination.postMessage({ photos, images, audio }, site)
+          destination.postMessage({ photos, images, motions, audio }, site)
           status('已传送。请在管理页核对后发布。')
         } catch {
           status('传送失败，请改用打包备份。')
@@ -760,6 +817,7 @@ export class Exhibition {
             expected,
             false,
             transfer.audio ?? null,
+            transfer.motions ?? new Map(),
           )
           localStorage.removeItem('annual-memories.hide-examples')
           location.replace('/edit')
@@ -772,10 +830,14 @@ export class Exhibition {
         await parallel(real, async (p) => {
           const bytes = await encode(await original(p))
           p.file = (await send<{ file: string }>('/api/image', bytes)).file
+          if (p.motion) {
+            const uploaded = await send<{ file: string; type: string }>('/api/motion', await motionOf(p))
+            p.motion = { file: uploaded.file, type: uploaded.type || p.motion.type }
+          }
           status('正在上传 ' + ++done + ' / ' + real.length)
         })
         const photos = list.map(
-          ({ month, caption, story, date, shape, style, demo, ratio, file, placement }) => ({
+          ({ month, caption, story, date, shape, style, demo, ratio, file, placement, motion }) => ({
             month,
             caption,
             story,
@@ -786,6 +848,7 @@ export class Exhibition {
             ratio,
             file,
             placement,
+            motion: motion ? { file: motion.file, type: motion.type } : undefined,
           }),
         )
         const track = await this.album.audio()
@@ -823,12 +886,13 @@ export class Exhibition {
   private initial: Entry[] = []
 }
 
-// 把当前展厅连同照片、故事与背景音乐打包成单个离线 HTML：不依赖服务器、域名或网络，发给朋友双击即可参观。
+// 把当前展厅连同照片、故事、动态视频与背景音乐打包成单个离线 HTML：不依赖服务器、域名或网络，发给朋友双击即可参观。
 export async function buildOfflineGallery(
   frames: PhotoFrame[],
   original: (d: Entry) => Promise<Blob> | Blob,
   progress?: (done: number, total: number) => void,
   audio?: AudioTrack | null,
+  motionOf?: (d: Entry) => Promise<Blob> | Blob,
 ) {
   const bundle = [...document.querySelectorAll('script[type="module"]')].find(
     (node) => !node.getAttribute('src') && (node.textContent || '').length > 50000,
@@ -838,20 +902,28 @@ export async function buildOfflineGallery(
   const styles = [...document.querySelectorAll('style')]
     .map((node) => node.textContent || '')
     .join('\n')
-  const manifest: Entry[] = frames.map(({ data, style, shape, pose }, i) => ({
-    id: data.demo ? 'art:' + data.month + ':' + data.demo : 'print:' + i,
-    month: data.month,
-    caption: data.caption,
-    story: data.story ?? '',
-    date: data.date,
-    shape,
-    style,
-    demo: data.demo,
-    ratio: shape === 'custom' ? data.ratio : undefined,
-    file: data.demo ? '' : 'photo-' + i + '.jpg',
-    placement: { x: pose.x, y: pose.y, rotation: pose.rotation, width: pose.width },
-  }))
+  const manifest: Entry[] = frames.map(({ data, style, shape, pose }, i) => {
+    const entry: Entry = {
+      id: data.demo ? 'art:' + data.month + ':' + data.demo : 'print:' + i,
+      month: data.month,
+      caption: data.caption,
+      story: data.story ?? '',
+      date: data.date,
+      shape,
+      style,
+      demo: data.demo,
+      ratio: shape === 'custom' ? data.ratio : undefined,
+      file: data.demo ? '' : 'photo-' + i + '.jpg',
+      placement: { x: pose.x, y: pose.y, rotation: pose.rotation, width: pose.width },
+    }
+    if (data.motion && !data.demo) {
+      const type = data.motion.type || 'video/mp4'
+      entry.motion = { file: 'motion-' + i + '.' + motionExt(type, data.motion.file), type }
+    }
+    return entry
+  })
   const images: Record<string, string> = {}
+  const motions: Record<string, { type: string; data: string }> = {}
   const real = frames
     .map((frame, i) => ({ frame, entry: manifest[i] }))
     .filter(({ frame }) => !frame.data.demo)
@@ -860,12 +932,18 @@ export async function buildOfflineGallery(
   await parallel(real, async ({ frame, entry }) => {
     const blob = await encode(await original(frame.data))
     images[entry.file] = await blobData(blob)
+    if (entry.motion) {
+      if (!motionOf || !frame.data.motion) throw Error('读取动态照片失败，无法生成离线展厅')
+      const clip = await motionOf(frame.data)
+      motions[entry.motion.file] = { type: entry.motion.type, data: await blobData(clip) }
+    }
     progress?.(++done, real.length)
   })
   const safe = JSON.stringify({
     version: 'offline',
     photos: manifest,
     images,
+    motions,
     audio: audio
       ? { name: audio.name || '背景音乐', type: audio.type || 'audio/mpeg', data: await blobData(audio.blob) }
       : null,
@@ -888,6 +966,13 @@ export async function buildOfflineGallery(
 <div class="vignette"></div>
 <div id="hud"></div>
 <div id="loading"><span>年度回忆</span><progress max="100" value="1"></progress><small>正在布展</small></div>
+<script>
+  ;(() => {
+    const year = new Date().getFullYear()
+    document.title = year + '年度回忆 · 离线展厅'
+    document.querySelector('#loading span').textContent = year + '年度回忆'
+  })()
+</script>
 <script type="application/json" id="galleryOffline">${safe}</script>
 <script type="module">${bundle.textContent || ''}</script>
 </body>

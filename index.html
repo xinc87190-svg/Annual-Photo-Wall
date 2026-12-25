@@ -12,6 +12,13 @@
     <div class="vignette"></div>
     <div id="hud"></div>
     <div id="loading"><span>年度回忆</span><progress max="100" value="1"></progress><small>正在布展</small></div>
+    <script>
+      ;(() => {
+        const year = new Date().getFullYear()
+        document.title = year + '年度回忆 · 私人影展'
+        document.querySelector('#loading span').textContent = year + '年度回忆'
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

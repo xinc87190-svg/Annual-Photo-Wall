@@ -288,6 +288,11 @@ try {
     })
     await offlinePage.goto(pathToFileURL(offlineFile).href)
     await ready(offlinePage)
+    assert.equal(
+      await offlinePage.locator('#brand b').innerText(),
+      new Date().getFullYear() + '年度回忆',
+      '离线展厅左上角标题应显示当前年份 + 年度回忆',
+    )
     await offlinePage.click('[data-month="6"]')
     await ready(offlinePage)
     const exportedFrames = await inspect(offlinePage)
@@ -308,13 +313,31 @@ try {
     const pickerContext = await browser.newContext({ viewport: { width: 1300, height: 850 }, locale: 'zh-CN' })
     await pickerContext.addInitScript(() => {
       window.__saved = null
+      window.__packingStarted = false
+      const toBlob = HTMLCanvasElement.prototype.toBlob
+      HTMLCanvasElement.prototype.toBlob = function (...args) {
+        window.__packingStarted = true
+        return toBlob.apply(this, args)
+      }
       window.showSaveFilePicker = async (options) => {
         window.__pickerOptions = options
         return {
           async createWritable() {
+            // 模拟真实 Chrome：打包已经开始（用户手势已过期）后再创建写入流会被拒绝。
+            if (window.__packingStarted)
+              throw new DOMException(
+                "Failed to execute 'createWritable' on 'FileSystemFileHandle': The request is not allowed by the user agent or the platform in the current context.",
+                'NotAllowedError',
+              )
+            window.__writableReadyBeforePacking = true
             return {
               async write(blob) {
-                window.__saved = { size: blob.size, type: blob.type, closed: false }
+                window.__saved = {
+                  size: blob.size,
+                  type: blob.type,
+                  closed: false,
+                  afterPacking: window.__packingStarted,
+                }
               },
               async close() {
                 if (window.__saved) window.__saved.closed = true
@@ -328,19 +351,100 @@ try {
     pickerPage.on('pageerror', (error) => errors.push(String(error)))
     await pickerPage.goto(pathToFileURL(resolve('dist/index.html')).href)
     await ready(pickerPage)
+    const pixel = await pickerPage.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 64
+      canvas.height = 48
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#b55a32'
+      ctx.fillRect(0, 0, 64, 48)
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    await pickerPage.setInputFiles('#bulkFiles', [
+      { name: '06-测试.png', mimeType: 'image/png', buffer: Buffer.from(pixel, 'base64') },
+    ])
+    await pickerPage.waitForFunction(
+      () => window.galleryCheck().frames.some((f) => f.caption === '测试' && !f.id.startsWith('art:')),
+      undefined,
+      { timeout: 30000 },
+    )
     await pickerPage.click('#share')
     await pickerPage.waitForFunction(() => window.__saved?.closed === true, undefined, { timeout: 30000 })
     const saved = await pickerPage.evaluate(() => ({
       saved: window.__saved,
       options: window.__pickerOptions,
+      readyBeforePacking: window.__writableReadyBeforePacking === true,
       status: document.getElementById('note').textContent,
     }))
     assert.equal(saved.options.suggestedName, '年度回忆-离线展厅.html')
+    assert.equal(saved.readyBeforePacking, true, '应在打包前立即创建写入流，避免用户手势过期')
+    assert.equal(saved.saved.afterPacking, true, '写入应发生在打包完成后')
     assert.equal(saved.saved.type, 'text/html')
     assert.ok(saved.saved.size > 500000, '保存的离线展厅内容为空')
     assert.ok(saved.status.includes('已保存') && saved.status.includes('年度回忆-离线展厅.html'))
     await pickerContext.close()
-    console.log('浏览器支持另存为时直接写入所选位置')
+    console.log('浏览器支持另存为时先创建写入流，打包完成后直接写入所选位置')
+
+    // 「另存为」被浏览器拒绝或写入失败时，自动退回普通下载并显示中文提示，不把英文异常抛给用户。
+    const fallbackContext = await browser.newContext({
+      viewport: { width: 1300, height: 850 },
+      locale: 'zh-CN',
+      acceptDownloads: true,
+    })
+    await fallbackContext.addInitScript(() => {
+      window.__mode = 'create-fail'
+      window.__aborted = false
+      window.showSaveFilePicker = async () => ({
+        async createWritable() {
+          if (window.__mode === 'create-fail')
+            throw new DOMException(
+              "Failed to execute 'createWritable' on 'FileSystemFileHandle': The request is not allowed by the user agent or the platform in the current context.",
+              'NotAllowedError',
+            )
+          return {
+            async write() {
+              throw new DOMException('磁盘已满', 'QuotaExceededError')
+            },
+            async close() {},
+            async abort() {
+              window.__aborted = true
+            },
+          }
+        },
+      })
+    })
+    const fallbackPage = await fallbackContext.newPage()
+    fallbackPage.on('pageerror', (error) => errors.push(String(error)))
+    await fallbackPage.goto(pathToFileURL(resolve('dist/index.html')).href)
+    await ready(fallbackPage)
+    for (const mode of ['create-fail', 'write-fail']) {
+      await fallbackPage.evaluate((value) => {
+        window.__mode = value
+        document.getElementById('note').textContent = ''
+      }, mode)
+      const waitingFallback = fallbackPage.waitForEvent('download', { timeout: 30000 })
+      await fallbackPage.click('#share')
+      const fallbackDownload = await waitingFallback
+      assert.equal(fallbackDownload.suggestedFilename(), '年度回忆-离线展厅.html')
+      assert.equal(await fallbackDownload.failure(), null)
+      await fallbackDownload.delete()
+      await fallbackPage.waitForFunction(
+        () => {
+          const note = document.getElementById('note').textContent
+          return note.includes('年度回忆-离线展厅.html') && !note.includes('Failed to execute')
+        },
+        undefined,
+        { timeout: 30000 },
+      )
+      const status = await fallbackPage.innerText('#note')
+      if (mode === 'create-fail') assert.ok(status.includes('已开始下载'), status)
+      else {
+        assert.ok(status.includes('已改为下载'), status)
+        assert.equal(await fallbackPage.evaluate(() => window.__aborted), true, '写入失败后应中止写入流')
+      }
+    }
+    await fallbackContext.close()
+    console.log('另存为被拒绝或写入失败时自动退回普通下载并给出中文提示')
 
     // 离线版未配置服务器地址：在「发布到网站」窗口里填写并连接。
     await openSiteDialog(local)

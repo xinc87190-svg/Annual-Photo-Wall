@@ -49,10 +49,11 @@ const logo =
   '<svg viewBox="0 0 44 44" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="7" width="32" height="32" rx="4" transform="rotate(-11 20 23)" opacity=".75"/><rect x="10" y="7" width="31" height="32" rx="4" fill="#fcf2dc" stroke="#fcf2dc"/><path d="M13.5 30V11h24v19z" stroke="none" fill="#a75330"/><circle cx="30.5" cy="17" r="3.2" stroke="none" fill="#ffd390"/><path d="M13.5 27l7-7 8 6 5-3 4 3v4h-24z" stroke="none" fill="#fcf2dc"/></svg>'
 export const viewer = () => el<HTMLDialogElement>('viewer')
 export function interfaceHTML() {
+  const year = new Date().getFullYear()
   el('hud').innerHTML = `
-    <button id="brand" title="回到展厅入口" aria-label="年度回忆，回到展厅入口">${logo}<b>年度回忆</b><i></i><em>${new Date().getFullYear()}</em></button>
+    <button id="brand" title="回到展厅入口" aria-label="${year}年度回忆，回到展厅入口">${logo}<b>${year}年度回忆</b></button>
     <header>
-      <button class="glass" id="quickImport" title="多选照片按月导入，也可选择照片 ZIP 或 JSON 配置">${icon('upload')}一键导入</button>
+      <button class="glass" id="quickImport" title="多选照片、动态照片或短视频按月导入，也可选择照片 ZIP 或 JSON 配置">${icon('upload')}一键导入</button>
       <button id="share" class="glass" hidden title="分享展厅：生成离线 HTML 文件，发给朋友双击就能参观" aria-label="分享展厅">${icon('share')}<span>分享</span></button>
       <div class="glass actions">
         <button id="tunnel">${icon('stars')}时空隧道</button><i></i>
@@ -71,7 +72,7 @@ export function interfaceHTML() {
       <i class="desktop"></i><span>${icon('mouse')}拖动环顾</span><i></i><span>${icon('lens')}点击看图</span>
     </div>
     <div id="tourbar" hidden class="dark dock"><span id="tourlabel"></span><i></i>任意操作退出</div>
-    <input type="file" multiple hidden id="bulkFiles" accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,.zip,.json">
+    <input type="file" multiple hidden id="bulkFiles" accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,video/x-matroska,video/3gpp,.mp4,.mov,.m4v,.webm,.mkv,.3gp,.zip,.json">
     <button id="samples" class="dark" hidden>${icon('hide')}<span>隐藏示例</span></button>
     <div id="journey" class="dark dock" hidden>
       <strong id="journeyMonth"></strong><i></i>
@@ -115,7 +116,7 @@ export function interfaceHTML() {
       </div>
     </section>
     <button id="handle" hidden title="拖动调整大小" aria-label="拖动调整大小">${icon('grip')}</button>
-    <input id="files" type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif">
+    <input id="files" type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/avif,image/bmp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,video/x-matroska,video/3gpp,.mp4,.mov,.m4v,.webm,.mkv,.3gp">
     <div id="stick" role="group" aria-label="移动摇杆：按住拖动控制行走">
       <div id="stickKnob">${icon('move')}</div>
     </div>
@@ -130,8 +131,8 @@ export function interfaceHTML() {
       <button class="round" id="dismiss" aria-label="关闭">${icon('close')}</button>
       <h2>参观指南</h2>
       <dl><dt>漫步</dt><dd>按住鼠标或单指拖动环顾，用 WASD 或方向键移动，手机用左下角圆形摇杆行走（按住拖动，松手停下）。点击月份直达展板，点击房屋图标回到入口。</dd>
-      <dt>导入</dt><dd>点击「一键导入」多选照片，按文件名前缀、拍摄日期或文件日期归月。也能导入已打包的 ZIP，或选择 JSON 与配套原图。点击「隐藏示例」只看自己的照片。</dd>
-      <dt>看图</dt><dd>点击照片，滚轮、双击或双指缩放，放大后可拖动。右侧能直接修改标题、写下故事。← → 翻页，Esc 返回。</dd>
+      <dt>导入</dt><dd>点击「一键导入」多选照片，按文件名前缀、拍摄日期或文件日期归月。动态照片也直接选：安卓内嵌视频的 JPEG、iPhone 实况照片（成对同名的 JPG/HEIC 与 MOV），以及 MP4、MOV、WebM、MKV、3GP 短视频（单个不超过 200 MB）都能变成会动的照片，相框右下角带播放角标。也能导入已打包的 ZIP，或选择 JSON 与配套原图。点击「隐藏示例」只看自己的照片。</dd>
+      <dt>看图</dt><dd>点击照片，滚轮、双击或双指缩放，放大后可拖动。动态照片在大图里自动播放一次后停下，左下角「再播一次」可重新播放，也可暂停/继续和开启声音（空格键同样可用）。右侧能直接修改标题、写下故事。← → 翻页，Esc 返回。</dd>
       <dt>布展</dt><dd>开启编辑模式，把图片拖到展板，或点击「添加照片」放到当前月份。选中后可拖动、改形状或拉动角标调大小。解锁宽高比可独立调整宽和高。R 旋转，Delete 删除并保留空位。点「一键排版」按相框比例整理当前月或全馆，下一次调整前可撤销。</dd>
       <dt>隧道</dt><dd>用 W、S 或上下方向键、滚轮穿行，也可以按住底部箭头或打开自动前进。点击浮现的照片读故事。</dd>
       <dt>留声机</dt><dd>入口后方新拓展了音乐角，摆着一台留声机。主人点击它可以添加、更换或移除背景音乐（MP3、WAV、M4A 等）；添加后每次进入展厅都会自动播放，发布到网站或分享离线展厅时也会一起带走。右下角的音符按钮（或访客点击留声机）可随时暂停或播放。</dd>
