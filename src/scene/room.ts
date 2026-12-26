@@ -22,6 +22,7 @@ import { light, room } from 'virtual:gallery'
 import { windowView } from '../data/art'
 import { unpack, two, MONTHS } from '../data/photos'
 import { Panel } from './panel'
+import { finishGramophone } from './metal'
 
 function fallbackRoom() {
   const root = new Group()
@@ -345,7 +346,7 @@ function illuminate(root: Group, panels: Panel[]) {
   }
 }
 
-export async function loadRoom(notice: (msg: string) => void) {
+export async function loadRoom(notice: (msg: string) => void, reflections = true) {
   let root: Group,
     fallback = false
   try {
@@ -407,6 +408,7 @@ export async function loadRoom(notice: (msg: string) => void) {
     if (name.startsWith('gramophone_') || name === 'console') gramophoneParts.push(obj)
     if (name === 'gramophone_record' || name === 'gramophone_label') records.push(obj)
   }
+  if (reflections) finishGramophone(gramophoneParts)
   panels.sort((a, b) => a.month - b.month)
   if (!baked) illuminate(root, panels)
   root.updateMatrixWorld(true)

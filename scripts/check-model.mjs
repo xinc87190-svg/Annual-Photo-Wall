@@ -18,8 +18,12 @@ assert.equal(count('title_'), 12)
 assert.equal(count('photo_'), 0)
 assert.equal(count('collider_'), 24)
 assert.ok(count('gramophone_') >= 5, '缺少留声机模型节点')
-for (const key of ['gramophone_base', 'gramophone_metal', 'gramophone_horn', 'gramophone_record', 'gramophone_label'])
+for (const key of ['gramophone_base', 'gramophone_metal', 'gramophone_horn', 'gramophone_record', 'gramophone_label',
+                   'gramophone_seams', 'gramophone_bell', 'gramophone_lip', 'gramophone_enamel'])
   assert.ok(byName.has(key), '缺少留声机部件 ' + key)
+const axis = byName.get('gramophone_record').translation
+const mark = byName.get('gramophone_label').translation
+assert.ok(close(axis[0], mark[0]) && close(axis[2], mark[2]), '唱片与唱标应同轴旋转')
 assert.ok(byName.has('console') && byName.has('collider_console'), '缺少边桌或碰撞体')
 assert.ok(
   byName.has('collider_end_entry_left') && byName.has('collider_end_entry_right'),

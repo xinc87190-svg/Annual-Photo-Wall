@@ -74,7 +74,6 @@ button:hover {
 #scene {
   display: block;
   cursor: grab;
-  touch-action: none;
   outline: 0;
 }
 .vignette {
@@ -1053,6 +1052,15 @@ body.editing #samples {
 }
 
 /* 触屏圆形移动摇杆 */
+#forward,
+#rewind,
+#stick,
+#scene {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 #stick {
   display: none;
   position: fixed;
@@ -1070,9 +1078,6 @@ body.editing #samples {
     inset 0 1px 0 #fff8ea59;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
   z-index: 3;
 }
 #stickKnob {

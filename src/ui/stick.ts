@@ -6,7 +6,7 @@ const DEAD_ZONE = 0.16
 export function bindStick(walk: Walk) {
   const base = document.getElementById('stick')
   const knob = document.getElementById('stickKnob')
-  if (!base || !knob) return
+  if (!base || !knob) return { held: () => false, cancel: () => {} }
   let active: number | undefined
   const reset = () => {
     knob.style.transform = ''
@@ -51,9 +51,14 @@ export function bindStick(walk: Walk) {
   base.addEventListener('pointerup', release)
   base.addEventListener('pointercancel', release)
   base.addEventListener('lostpointercapture', release)
-  window.addEventListener('blur', () => {
-    if (active === undefined) return
-    active = undefined
-    reset()
-  })
+  return {
+    held: () => active !== undefined,
+    cancel() {
+      const id = active
+      if (id === undefined) return
+      active = undefined
+      reset()
+      if (base.hasPointerCapture(id)) base.releasePointerCapture(id)
+    },
+  }
 }

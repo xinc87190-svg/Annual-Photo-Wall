@@ -130,7 +130,7 @@ export function interfaceHTML() {
     <dialog id="guide">
       <button class="round" id="dismiss" aria-label="关闭">${icon('close')}</button>
       <h2>参观指南</h2>
-      <dl><dt>漫步</dt><dd>按住鼠标或单指拖动环顾，用 WASD 或方向键移动，手机用左下角圆形摇杆行走（按住拖动，松手停下）。点击月份直达展板，点击房屋图标回到入口。</dd>
+      <dl><dt>漫步</dt><dd>按住鼠标或单指拖动环顾，用 WASD 或方向键移动，手机上左手推摇杆行走，右手同时滑动画面转向，松开摇杆停下。点击月份直达展板，点击房屋图标回到入口。</dd>
       <dt>导入</dt><dd>点击「一键导入」多选照片，按文件名前缀、拍摄日期或文件日期归月。动态照片也直接选：安卓内嵌视频的 JPEG、iPhone 实况照片（成对同名的 JPG/HEIC 与 MOV），以及 MP4、MOV、WebM、MKV、3GP 短视频（单个不超过 200 MB）都能变成会动的照片，相框右下角带播放角标。也能导入已打包的 ZIP，或选择 JSON 与配套原图。点击「隐藏示例」只看自己的照片。</dd>
       <dt>看图</dt><dd>点击照片，滚轮、双击或双指缩放，放大后可拖动。动态照片在大图里自动播放一次后停下，左下角「再播一次」可重新播放，也可暂停/继续和开启声音（空格键同样可用）。右侧能直接修改标题、写下故事。← → 翻页，Esc 返回。</dd>
       <dt>布展</dt><dd>开启编辑模式，把图片拖到展板，或点击「添加照片」放到当前月份。选中后可拖动、改形状或拉动角标调大小。解锁宽高比可独立调整宽和高。R 旋转，Delete 删除并保留空位。点「一键排版」按相框比例整理当前月或全馆，下一次调整前可撤销。</dd>
@@ -195,3 +195,4 @@ export function setCruise(active: boolean) {
   el('cruise').innerHTML = active ? icon('pause') + '暂停前进' : icon('play') + '自动前进'
   el('cruise').setAttribute('aria-pressed', String(active))
 }
+

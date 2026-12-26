@@ -6,7 +6,6 @@ import {
   Scene,
   PerspectiveCamera,
   Vector3,
-  Box3,
   SRGBColorSpace,
   ACESFilmicToneMapping,
 } from 'three'
@@ -48,6 +47,7 @@ interface Check {
   tunnel: boolean
   progress: number
   position: number[]
+  quaternion: number[]
   music: boolean
   gramophone: boolean
   gramophoneAt: { x: number; y: number } | null
@@ -102,21 +102,27 @@ async function start() {
   window.addEventListener('resize', resize)
   const album = new Album(notice)
   const exhibition = new Exhibition(album)
-  const [room, entries] = await Promise.all([loadRoom(notice), exhibition.load(listPhotos())])
+  // PMREM 需要可渲染的半浮点纹理。旧手机只用留声机原有的烘焙光照。
+  const reflections =
+    renderer.extensions.has('EXT_color_buffer_float') ||
+    renderer.extensions.has('EXT_color_buffer_half_float')
+  const [room, entries] = await Promise.all([
+    loadRoom(notice, reflections),
+    exhibition.load(listPhotos()),
+  ])
   scene.add(room.root)
   const { panels, spawn, colliders } = room
   initViewer((f) => (visitor ? undefined : album.save(f.data)))
   const walk = new Walk(camera, spawn, colliders)
-  bindStick(walk)
+  const stick = bindStick(walk)
   const entrance = walk.snapshot()
   const pick = new Picker(camera, canvas, panels)
   if (room.gramophone) pick.registerHotspot('gramophone', room.gramophone.parts)
   let gramophoneFocus: Vector3 | undefined
   if (room.gramophone) {
-    const bounds = new Box3()
-    for (const part of room.gramophone.parts)
-      if (!part.name.startsWith('console')) bounds.expandByObject(part)
-    if (!bounds.isEmpty()) gramophoneFocus = bounds.getCenter(new Vector3())
+    // 斜向号角和唱盘之间有空隙，定位到真实可点击的唱片中心。
+    const record = room.gramophone.records[0]
+    if (record) gramophoneFocus = record.getWorldPosition(new Vector3())
   }
   const walls = panels.map((panel) => new PhotoWall(panel))
   const frames = () => walls.flatMap((w) => w.frames)
@@ -222,6 +228,7 @@ async function start() {
   }
   function visit(m: number) {
     if (journey.view) return journey.jump(m)
+    stick.cancel()
     if (viewed) back()
     editor.select()
     pick.hover()
@@ -241,6 +248,7 @@ async function start() {
   }
   function home() {
     if (journey.view) return leaveJourney()
+    stick.cancel()
     if (viewed) back()
     interrupt()
     editor.select()
@@ -373,6 +381,7 @@ async function start() {
   el('return').onclick = leaveJourney
   el('tunnel').onclick = () => {
     if (!frames().length) return notice('请先添加照片')
+    resetControls()
     toggleEdit(false)
     walk.stop()
     pick.hover()
@@ -427,8 +436,7 @@ async function start() {
   }
   el('brand').onclick = el('home').onclick = home
   el('help').onclick = () => {
-    walk.clearKeys()
-    journey.stop()
+    resetControls()
     guide.showModal()
   }
   el('dismiss').onclick = () => guide.close()
@@ -571,6 +579,7 @@ async function start() {
   }
   type Press = {
     id: number
+    tap: boolean
     x: number
     y: number
     startX: number
@@ -580,25 +589,34 @@ async function start() {
     moved: boolean
   }
   let pressed: Press | undefined
+  // 左摇杆、隧道方向键和画布独立捕获各自的手指。双手操作期间不触发点按。
+  for (const id of ['stick', 'forward', 'rewind']) {
+    el(id).addEventListener('pointerdown', () => {
+      if (pressed) pressed.tap = false
+    })
+  }
   canvas.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || e.button !== 0 || viewed) return
+    if (pressed || e.button !== 0 || viewed) return
+    if (e.pointerType === 'touch') e.preventDefault()
     stopInput()
-    canvas.focus()
+    canvas.focus({ preventScroll: true })
     canvas.setPointerCapture(e.pointerId)
+    const tap = !stick.held() && !journey.steering
     const x = e.clientX,
       y = e.clientY,
-      frame = journey.view ? journey.view.pick(x, y) : pick.photo(x, y),
-      spot = journey.view ? undefined : pick.hotspot(x, y)
-    pressed = { id: e.pointerId, x, y, startX: x, startY: y, frame, spot, moved: false }
+      frame = !tap ? undefined : journey.view ? journey.view.pick(x, y) : pick.photo(x, y),
+      spot = !tap || journey.view ? undefined : pick.hotspot(x, y)
+    pressed = { id: e.pointerId, tap, x, y, startX: x, startY: y, frame, spot, moved: false }
     if (editor.enabled && frame) editor.start(frame, x, y)
   })
   canvas.addEventListener('pointermove', (e) => {
-    if (viewed || !e.isPrimary) return
+    if (viewed || (pressed && e.pointerId !== pressed.id)) return
     const x = e.clientX,
       y = e.clientY
     if (!pressed) {
+      if (e.pointerType === 'touch') return
       if (journey.view) canvas.style.cursor = journey.view.pick(x, y) ? 'pointer' : 'grab'
-      else if (e.pointerType !== 'touch' && !walk.flying)
+      else if (!walk.flying)
         pick.hover(pick.photo(x, y), Boolean(pick.hotspot(x, y)))
       return
     }
@@ -614,13 +632,14 @@ async function start() {
   })
   function release(e: PointerEvent) {
     if (pressed?.id !== e.pointerId) return
-    const { frame, spot, moved } = pressed
+    const { frame, spot, moved, tap } = pressed
+    const clicked = tap && !moved && e.type === 'pointerup'
     pressed = undefined
     if (editor.enabled) {
       editor.end(moved)
-      if (!frame && !moved) editor.select()
-    } else if (!moved && frame && e.type === 'pointerup') open(frame)
-    if (!moved && spot && e.type === 'pointerup') gramophoneClick()
+      if (!frame && clicked) editor.select()
+    } else if (clicked && frame) open(frame)
+    if (clicked && spot) gramophoneClick()
     pick.hover()
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId)
   }
@@ -691,11 +710,21 @@ async function start() {
     walk.key(e.code, false)
     journey.key(e.code, false)
   })
-  window.addEventListener('blur', () => {
+  function resetControls() {
+    const lastPress = pressed
+    pressed = undefined
+    if (lastPress) {
+      if (editor.enabled) editor.end(lastPress.moved)
+      if (canvas.hasPointerCapture(lastPress.id)) canvas.releasePointerCapture(lastPress.id)
+      pick.hover()
+    }
+    stick.cancel()
     walk.clearKeys()
     journey.stop()
     interrupt()
-  })
+  }
+  window.addEventListener('blur', resetControls)
+  window.addEventListener('pagehide', resetControls)
 
   let last = 0,
     request = 0
@@ -745,8 +774,7 @@ async function start() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       cancelAnimationFrame(request)
-      journey.stop()
-      walk.clearKeys()
+      resetControls()
     } else {
       last = 0
       invalidate()
@@ -766,6 +794,7 @@ async function start() {
     tunnel: Boolean(journey.view),
     progress: journey.view?.progress ?? 0,
     position: camera.position.toArray(),
+    quaternion: (journey.view?.camera ?? camera).quaternion.toArray(),
     music: gramophone.music.playing,
     gramophone: Boolean(room.gramophone),
     gramophoneAt: gramophoneFocus

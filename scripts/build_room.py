@@ -127,8 +127,43 @@ def surfaces(folder):
     surface("amber", "ffdaa1", .39, emit=3.2)
     surface("window", "fff2dc", .52, emit=1.9)
     surface("seat", "b17047", .64)
-    surface("horn", "dfb166", .26, .62)
-    surface("vinyl", "1c1a1b", .3)
+# 音乐角单独使用的纹理，使用独立噪声源，不改变房间其余部分的随机序列。
+    gen = np.random.default_rng(SEED + 57)
+    y, x = np.mgrid[:256, :768]
+    growth = y + 4.0 * np.sin(x * .014) + 1.6 * np.sin(x * .031 + y * .04)
+    streaks = (1.0 + .17 * np.cos(growth * .34) + .065 * np.sin(growth * 2.8)
+               + .08 * np.cos(growth * .092) + gen.normal(0, .033, growth.shape))
+    mahogany = image_from_linear("mahogany", streaks[:, :, None] * rgb("743822"), folder)
+    surface("mahogany", "743822", .38, texture=mahogany)
+    surface("polish", "f2c270", .21, .78)
+    surface("enamel", "133c37", .31, .19)
+    surface("horn", "d9a453", .26, .76)
+    y, x = np.mgrid[:512, :768]
+    t = y / 511
+    # 十二片铜板的拉丝与接缝，号口轧花，喉管渐暗，避免纯色漏斗。
+    a = TAU * 12 * x / 768
+    color = (.13 + .87 * np.minimum(1, (t / .81)**1.65))[:, :, None] * rgb("e4ae60")
+    color *= (1 + .08 * np.cos(a) + .035 * np.sin(2*a)
+              - .20 * (np.cos(a) < -.992) + gen.normal(0, .018, t.shape))[:, :, None]
+    border = (np.abs(t - .941) < .003) | (np.abs(t - .979) < .002)
+    border |= (np.abs(t - .96) < np.maximum(0, .008 * np.cos(4*a)))
+    color[border] *= .48
+    inner = image_from_linear("horn_lining", color, folder)
+    surface("horn_inner", "e4ae60", .30, .69, texture=inner)
+
+    y, x = np.mgrid[-1:1:768j, -1:1:768j]
+    r, a = np.hypot(x, y), np.arctan2(y, x)
+    rings = .80 + .34*np.sin(410*r) + .17*np.sin(187*r)
+    rings += .65 * np.maximum(0, np.cos(2*a-.9))**12
+    rings[(np.abs(r-.42)<.008)|(np.abs(r-.74)<.007)|(r>.96)] *= .41
+    record = image_from_linear("shellac", rings[:, :, None] * rgb("28252a"), folder)
+    surface("vinyl", "28252a", .25, .12, texture=record)
+    gold = ((np.abs(r-.93)<.019) | (np.abs(r-.85)<.009) | (np.abs(r-.33)<.021)
+            | ((r<.77)&(r>.44)&(np.cos(36*a)>.74)&(y>.04))
+            | ((np.abs(y+.55)<.037)&(np.abs(x)<.39))
+            | ((np.abs(y+.68)<.018)&(np.abs(x)<.27)))
+    seal = image_from_linear("seal", np.where(gold[:, :, None], rgb("f3cd87"), rgb("9f3224")), folder)
+    surface("label_print", "9f3224", .52, texture=seal)
     surface("label", "ead9b6", .62)
     surface("rug", "8f4c3a", .96)
     surface("felt", "35523f", .95)
@@ -519,6 +554,171 @@ def torus(name, mat, center, axis, R, r, sides=10, steps=44):
                    ((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
 
 
+def rounded_horn(gx, top):
+    """十二瓣铜号，先做回弯管，再放样展开的钟口。B 是弯曲平面的法向量。"""
+    origin = Vector((gx - .167, -.158, top + .18))
+    angle = .64
+    forward = Vector((math.cos(angle), math.sin(angle), 0))
+    B = Vector((-math.sin(angle), math.cos(angle), 0))
+    Z = Vector((0, 0, 1))
+    # 纵截面的 (进深、高度、半径、起伏量)，后段口径单调增大。
+    profile = [(0, .00, .023, 0), (0, .115, .025, 0), (-.006, .204, .030, 0),
+               (.013, .286, .036, 0), (.066, .35, .044, .006), (.148, .403, .057, .010),
+               (.232, .437, .079, .025), (.316, .465, .113, .038),
+               (.390, .49, .164, .05), (.44, .508, .23, .058)]
+    count, sides, petals = 37, 144, 12
+    samples = [catmull(profile, i / 4) for i in range(count)]
+    outside = part("gramophone_horn", "horn", tuple(origin))
+    inside = part("gramophone_bell", "horn_inner", tuple(origin))
+    bright = part("gramophone_lip", "polish", tuple(origin))
+    lines = part("gramophone_seams", "polish", tuple(origin))
+
+    def join(p, rows, width, length, reverse=False, loop=False):
+        ch = p.chart(width, length)
+        n = len(rows) if loop else len(rows) - 1
+        size = len(rows[0])
+        for i in range(n):
+            row, nxt = rows[i], rows[(i+1) % len(rows)]
+            for k in range(size):
+                l = (k+1) % size
+                points = (row[k], nxt[k], nxt[l], row[l])
+                uv = ((k/size, i/n), (k/size, (i+1)/n), ((k+1)/size, (i+1)/n), ((k+1)/size, i/n))
+                if reverse:
+                    points, uv = points[::-1], uv[::-1]
+                p.face(points, ch, uv)
+
+    outer, inner, normals = [], [], []
+    for i, (s, z, radius, flute) in enumerate(samples):
+        prev, nxt = samples[max(i-1, 0)], samples[min(i+1, count-1)]
+        T = (forward * (nxt[0]-prev[0]) + Z * (nxt[1]-prev[1])).normalized()
+        N = T.cross(B)
+        center = origin + forward * s + Z * z
+        row, hollow, radial = [], [], []
+        for k in range(sides):
+            a = TAU * k / sides
+            v = N * math.cos(a) + B * math.sin(a)
+            fold = math.cos(petals * a)
+            rr = radius * (1 + flute * (.83*fold - .17*math.cos(2*petals*a)))
+            pt = center + v * rr + T * (.008 * fold * (i/(count-1))**5)
+            row.append(pt)
+            hollow.append(pt - v * .0034)
+            radial.append(v)
+        outer.append(row)
+        inner.append(hollow)
+        normals.append(radial)
+    join(outside, outer, 1.9, 1.06)
+    join(inside, inner, 2.35, 1.38, reverse=True)
+    # 真实的空心卷边和细铜筋。跨越贴图接缝仍然连续。
+    lip = []
+    for j in range(12):
+        b = TAU * j / 12
+        lip.append([pt + normals[-1][k] * (.007 * math.cos(b) - .0017)
+                    + T * (.007 * math.sin(b)) for k, pt in enumerate(outer[-1])])
+    join(bright, lip, 1.74, .085, loop=True)
+    for rib in range(petals):
+        k = (rib * 2 + 1) * sides // (2 * petals)
+        for inside_face in (False, True):
+            rows = inner if inside_face else outer
+            wire = []
+            for i in range(18, count):
+                cross = (rows[i][k+1] - rows[i][k-1]).normalized()
+                v = normals[i][k]
+                size = .00062 + .0011*(i-18)/(count-19)
+                wire.append([rows[i][k] + size*(math.cos(j*TAU/6)*v + math.sin(j*TAU/6)*cross)
+                             for j in range(6)])
+            join(lines, wire, .015, .5)
+    # 喇叭颈部的束环，均垂直于局部切线。
+    for i, width in ((2, .012), (4, .007), (8, .014), (16, .013), (18, .006), (22, .008)):
+        s, z, r, _ = samples[i]
+        prev, nxt = samples[i-1], samples[i+1]
+        axis = (forward * (nxt[0]-prev[0]) + Z * (nxt[1]-prev[1])).normalized()
+        p = origin + forward*s + Z*z
+        tube("gramophone_metal", "polish", p-axis*width*.5, p+axis*width*.5, r+.004,
+             sides=36, caps=False)
+    return tuple(origin)
+
+
+def phonograph(gx, top):
+    """唱盘、机箱与拾音机构。相对于桌面建模，各旋转件共享同一轴心。"""
+    def xyz(x, y, z):
+        return (gx+x, y, top+z)
+    names = {"mahogany": "base", "enamel": "enamel", "polish": "metal", "felt": "felt",
+             "bronze": "dark", "vinyl": "record", "label_print": "label"}
+    for mat, suffix in names.items():
+        part("gramophone_"+suffix, mat, xyz(0, 0, .105))
+    def bar(mat, x, y, z, dx, dy, dz):
+        box("gramophone_"+names[mat], mat, xyz(x,y,z), (dx,dy,dz), density=1.15)
+    def pin(mat, start, end, r, up=None, n=24):
+        tube("gramophone_"+names[mat], mat, xyz(*start), xyz(*end), r, up, sides=n)
+    def disc(mat, x, y, z, h, r, upper=None, n=32):
+        pin(mat, (x,y,z), (x,y,z+h), r, upper, n)
+
+    # 黑胡桃收边、漆面和黄铜拉线，角柱带车制束腰与铜脚。
+    for z, dx, dy, h, m in [
+        (.023, .452, .51, .022, "mahogany"), (.036, .445, .502, .004, "polish"),
+        (.044, .432, .49, .012, "mahogany"), (.091, .409, .462, .083, "mahogany"),
+        (.135, .425, .478, .006, "polish"), (.147, .45, .50, .018, "mahogany"),
+        (.158, .439, .487, .004, "polish"), (.166, .429, .474, .012, "mahogany"),
+        (.173, .402, .45, .003, "enamel")]:
+        bar(m,0,0,z,dx,dy,h)
+    for sx in (-1,1):
+        for sy in (-1,1):
+            x, y = .19*sx, .219*sy
+            disc("polish",x,y,.001,.013,.024,.019)
+            disc("polish",x,y,.049,.084,.019)
+            for z in (.054,.064,.115,.124):
+                disc("polish",x,y,z,.006,.023)
+            disc("enamel",x,y,.069,.046,.020)
+            disc("polish",.186*sx,.21*sy,.174,.002,.006)
+    # 正面墨绿色珐琅徽章，细金框与旭日纹。
+    bar("polish",.207,0,.091,.007,.208,.065)
+    bar("enamel",.211,0,.091,.003,.198,.056)
+    for sy in (-1,1):
+        for z in (.072,.11):
+            pin("polish",(.213,.089*sy,z),(.215,.089*sy,z),.0028,n=10)
+        for j in range(3):
+            bar("polish",.214,.053*sy,.086+j*.006,.002,.04-j*.005,.0016)
+    for i in range(12):
+        a = TAU*i/12
+        pin("polish",(.214,.011*math.cos(a),.091+.011*math.sin(a)),
+            (.214,.021*math.cos(a),.091+.021*math.sin(a)),.0011,n=6)
+    pin("polish",(.213,0,.091),(.217,0,.091),.009,n=24)
+
+    cx, cy = .028, -.006
+    for mat,z,h,r in [("bronze",.174,.009,.165),("polish",.183,.006,.163),
+                      ("felt",.189,.006,.159),("vinyl",.195,.006,.154),("label_print",.201,.001,.05)]:
+        disc(mat,cx,cy,z,h,r,n=96)
+    parts["gramophone_record"].center = xyz(cx,cy,.198)
+    parts["gramophone_label"].center = xyz(cx,cy,.2015)
+    disc("polish",cx,cy,.201,.016,.005)
+    disc("polish",cx,cy,.216,.004,.006,.004)
+
+    # 唱臂用两次弯折的空心铜管，垂直振膜与细唱针接触唱片外圈。
+    ox, oy = -.143, .155
+    for z,h,r,r2 in [(.174,.009,.039,.036),(.183,.011,.032,.021),(.194,.075,.019,.015),
+                     (.267,.019,.027,.027),(.286,.015,.026,.018)]:
+        disc("polish",ox,oy,z,h,r,r2)
+    sweep("gramophone_metal","polish",xyz(ox,oy,.285),
+          [(0,0,0,.014),(.03,.008,.012,.013),(.084,.004,.018,.012),
+           (.156,-.043,.015,.011),(.212,-.069,.005,.011),(.234,-.072,-.014,.012),
+           (.235,-.071,-.034,.013)],binormal=(0,0,1),sides=20,steps=4)
+    x,y,z=.098,.084,.249
+    for start,end,r,m in [(-.015,.008,.032,"polish"),(.008,.012,.027,"enamel"),
+                          (.012,.016,.018,"polish"),(.016,.019,.011,"bronze")]:
+        pin(m,(x+start,y,z),(x+end,y,z),r,n=40)
+    torus("gramophone_metal","polish",xyz(x+.012,y,z),"x",.026,.0026,8,36)
+    pin("bronze",(x,y,.221),(x+.008,y+.005,.201),.0025,.0007,n=10)
+    # 侧摇柄完全位于桌面以上，木把手沿转轴方向伸出。
+    pin("polish",(.03,-.231,.093),(.03,-.248,.093),.021,.016)
+    pin("polish",(.03,-.248,.093),(.03,-.312,.093),.006)
+    pin("polish",(.03,-.312,.093),(.092,-.312,.053),.0065)
+    pin("polish",(.092,-.312,.053),(.092,-.399,.053),.005)
+    pin("mahogany",(.092,-.319,.053),(.092,-.384,.053),.012,.017)
+    pin("polish",(.092,-.384,.053),(.092,-.398,.053),.015,.008)
+    disc("polish",-.167,-.158,.174,.014,.039,.033)
+    rounded_horn(gx,top)
+
+
 def gramophone():
     """音乐角中心：胡桃木边桌、精工黄铜留声机、花纹地毯与桌面小物。"""
     back_x, gx, top = -END - BACK, -END - BACK + .34, .775
@@ -547,72 +747,7 @@ def gramophone():
     box("console", "walnut", (gx, 0, .19), (.44, .90, .028), density=.55)
     collider("console", (gx + .18, 0, .5), (1.04, 1.18, 1.0))
 
-    # ---- 留声机底座：分层线脚、铭牌与四角铜包边 ----
-    box("gramophone_base", "walnut", (gx, 0, top + .016), (.47, .39, .032), named=True, density=.9)
-    box("gramophone_base", "walnut", (gx, 0, top + .075), (.43, .35, .086), density=.8)
-    box("gramophone_base", "walnut", (gx, 0, top + .126), (.455, .375, .02), density=.7)
-    part("gramophone_metal", "brass", (gx, 0, top + .14))
-    box("gramophone_metal", "brass", (gx + .219, 0, top + .075), (.008, .20, .05), density=.45)
-    box("gramophone_metal", "brass", (gx, 0, top + .139), (.36, .29, .006), density=.45)
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            box("gramophone_metal", "brass", (gx + sx * .211, sy * .171, top + .075), (.009, .012, .082), density=.3)
-
-    # 转盘：黄铜阶梯盘、深绿绒垫、黑胶唱片与圆标（唱片独立命名，可随音乐旋转）
-    cx, cy = gx + .035, 0
-    tube("gramophone_metal", "brass", (cx, cy, top + .142), (cx, cy, top + .152), .156, sides=48)
-    tube("gramophone_metal", "brass", (cx, cy, top + .152), (cx, cy, top + .162), .148, sides=48)
-    tube("gramophone_felt", "felt", (cx, cy, top + .162), (cx, cy, top + .167), .143, sides=44)
-    tube("gramophone_record", "vinyl", (cx, cy, top + .167), (cx, cy, top + .181), .140, sides=48)
-    parts["gramophone_record"].center = (cx, cy, top + .174)
-    tube("gramophone_label", "label", (cx, cy, top + .181), (cx, cy, top + .1845), .046, sides=28)
-    parts["gramophone_label"].center = (cx, cy, top + .1827)
-    tube("gramophone_metal", "brass", (cx, cy, top + .184), (cx, cy, top + .20), .005, sides=10)
-    tube("gramophone_metal", "brass", (cx, cy, top + .20), (cx, cy, top + .207), .009, sides=12)
-
-    # 唱臂：阶梯轴座、S 形弯管、圆形唱头
-    px, py = gx - .13, .14
-    tube("gramophone_metal", "brass", (px, py, top + .142), (px, py, top + .154), .034, sides=22)
-    tube("gramophone_metal", "brass", (px, py, top + .154), (px, py, top + .168), .024, sides=18)
-    tube("gramophone_metal", "brass", (px, py, top + .168), (px, py, top + .212), .013, sides=14)
-    tube("gramophone_metal", "brass", (px, py, top + .212), (px, py, top + .23), .019, .026, sides=16)
-    arm_o = (px, py, top + .238)
-    arm_controls = [
-        (0, 0, 0, .0125),
-        (.035, -.02, .006, .0115),
-        (.085, -.05, .004, .0105),
-        (.13, -.075, -.006, .0098),
-        (.17, -.092, -.027, .0098),
-        (.192, -.10, -.045, .011),
-    ]
-    sweep("gramophone_metal", "brass", arm_o, arm_controls, binormal=(0, 0, 1), sides=14, steps=4)
-    ex, ey = arm_o[0] + .192, arm_o[1] - .10
-    tube("gramophone_metal", "brass", (ex, ey, top + .181), (ex, ey, top + .205), .033, sides=26)
-    tube("gramophone_metal", "brass", (ex, ey, top + .181), (ex, ey, top + .187), .038, sides=26)
-
-    # 大喇叭：上扬的晨光花形，10 瓣褶皱 + 卷边
-    horn_controls = [
-        (-.105, 0, .004, .030),
-        (-.155, 0, .085, .032),
-        (-.178, 0, .195, .040),
-        (-.152, 0, .315, .058),
-        (-.078, 0, .415, .086),
-        (.028, 0, .475, .124),
-        (.148, 0, .505, .170),
-        (.258, 0, .565, .220),
-        (.335, 0, .655, .270),
-    ]
-    sweep("gramophone_horn", "horn", (gx, 0, top + .145), horn_controls,
-          binormal=(0, 1, 0), sides=72, steps=5, lobes=10, flute=.062, rim=.02, inner=.008)
-    tube("gramophone_metal", "brass", (gx - .094, 0, top + .134), (gx - .107, 0, top + .176), .052, .036, sides=26)
-
-    # 侧面摇柄：装饰盘、曲柄与胡桃木握把
-    hx = gx + .02
-    tube("gramophone_metal", "brass", (hx, -.176, top + .075), (hx, -.186, top + .075), .024, sides=18)
-    tube("gramophone_metal", "brass", (hx, -.186, top + .075), (hx, -.262, top + .075), .0095, sides=12)
-    tube("gramophone_metal", "brass", (hx, -.262, top + .075), (hx, -.262, top - .01), .0088, sides=12)
-    tube("gramophone_base", "walnut", (hx - .0, -.262, top + .005), (hx, -.262, top - .05), .019, .015, sides=16)
-    tube("gramophone_metal", "brass", (hx, -.262, top - .05), (hx, -.262, top - .063), .012, .007, sides=12)
+    phonograph(gx, top)
 
     # 下层搁板：旧书一摞与黄铜烛台
     box("book_a", "rug", (gx - .02, .24, .221), (.25, .19, .034), density=.52)
@@ -1007,6 +1142,17 @@ def export(scale):
         xyz = Vector(p.center)
         obj = mesh_object(p.name, [Vector(x) - xyz for x in p.vertices],
                           p.faces, p.uv, p.uv1() if scale and p.bake else None)
+        # 号角由独立 UV 面片组成，按几何位置平均法线，保留接缝两侧相同的反光。
+        if p.name in {"gramophone_horn", "gramophone_bell", "gramophone_lip", "gramophone_seams"}:
+            mesh = obj.data
+            keys = [tuple(round(x, 6) for x in v) for v in p.vertices]
+            normals = {}
+            for poly in mesh.polygons:
+                for index in poly.vertices:
+                    normals.setdefault(keys[index], Vector((0,0,0)))
+                    normals[keys[index]] += poly.normal
+                poly.use_smooth = True
+            mesh.normals_split_custom_set_from_vertices([normals[k].normalized() for k in keys])
         obj.location = xyz
         obj.data.materials.append(bpy.data.materials[p.material])
         for name, value in p.extras.items():
@@ -1073,3 +1219,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

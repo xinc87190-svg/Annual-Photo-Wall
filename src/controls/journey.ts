@@ -8,6 +8,10 @@ export class Journey {
   view?: Tunnel
   private pressed = new Set<string>()
   private touch = 0
+  private direction?: { id: number; button: HTMLElement }
+  get steering() {
+    return this.direction !== undefined
+  }
   private wheel = 0
   private auto = false
   private marked = 0
@@ -16,18 +20,27 @@ export class Journey {
     for (const key of ['forward', 'rewind']) {
       const btn = el(key)
       btn.onpointerdown = (e) => {
-        if (!this.view) return
+        if (!this.view || this.direction || e.button !== 0) return
+        e.preventDefault()
         btn.setPointerCapture(e.pointerId)
+        this.direction = { id: e.pointerId, button: btn }
         this.cruise(false)
         this.touch = key === 'forward' ? 1 : -1
       }
-      btn.onlostpointercapture = () => {
-        this.touch = 0
+      const release = (e: PointerEvent) => {
+        if (this.direction?.id === e.pointerId) this.releaseDirection()
       }
+      btn.onpointerup = btn.onpointercancel = btn.onlostpointercapture = release
       btn.onclick = (e) => {
         if (e.detail === 0) this.scroll(key === 'forward' ? 240 : -240)
       }
     }
+  }
+  private releaseDirection() {
+    const held = this.direction
+    this.direction = undefined
+    this.touch = 0
+    if (held?.button.hasPointerCapture(held.id)) held.button.releasePointerCapture(held.id)
   }
   private cruise(enabled: boolean) {
     this.auto = enabled
@@ -64,7 +77,8 @@ export class Journey {
   }
   stop() {
     this.pressed.clear()
-    this.wheel = this.touch = 0
+    this.wheel = 0
+    this.releaseDirection()
     if (this.auto || this.view) this.cruise(false)
   }
   key(code: string, down: boolean) {
